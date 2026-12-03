@@ -45,6 +45,13 @@ export class History<T> {
     return true;
   }
 
+  /** Änderung von außen in alle Stände übernehmen (z. B. Striche anderer aus dem Bauportal) – ohne eigene Rückgängig-Stufe */
+  mapAll(fn: (s: T) => T) {
+    this.past = this.past.map(fn);
+    this.future = this.future.map(fn);
+    this.current = fn(this.current);
+  }
+
   /** Verlauf leeren, z. B. nach dem Öffnen einer Datei */
   reset(state: T) {
     this.past = [];

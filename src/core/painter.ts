@@ -149,12 +149,13 @@ export class Painter {
   }
 
   // ---- Zeichnen ----
-  polyline(pts: Pt[], color: string, width: number, closed = false) {
+  polyline(pts: Pt[], color: string, width: number, closed = false, opacity = 1) {
     if (pts.length < 2) return;
     const [r, g, b] = hexToRgb01(color);
     for (const p of pts) this.grow(p.x, p.y, width / 2 + 1);
     this.ops.push(
       pushGraphicsState(),
+      ...(opacity < 1 ? [setGraphicsState(this.gs(opacity))] : []),
       setStrokingRgbColor(r, g, b),
       setLineWidth(width),
       setLineCap(LineCapStyle.Round),

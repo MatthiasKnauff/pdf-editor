@@ -20,10 +20,12 @@ import {
 } from "pdf-lib";
 import { Painter } from "./painter";
 import type { Annot, FontFamily, PageScale, Pt, Rect } from "./types";
-import { areaLabel, centroid, hexToRgb01, lengthLabel, normRect, uid } from "./geometry";
+import { areaLabel, centroid, hexToRgb01, lengthLabel, normRect, symbolLines, uid } from "./geometry";
 
 /** eigener Schlüssel: kompletter Anmerkungsdatensatz für verlustfreies Wiederöffnen */
 export const DATA_KEY = "PDFEditorData";
+/** Deckkraft des Markers (wie im Bauportal) */
+export const MARKER_OPACITY = 0.35;
 
 // ---------- Schriften ----------
 export class Fonts {
@@ -108,7 +110,12 @@ function arrowHead(a: Pt, b: Pt, width: number): Pt[] {
 export async function paint(doc: PDFDocument, p: Painter, fonts: Fonts, a: Annot, viewAngle: number, scale?: PageScale) {
   switch (a.type) {
     case "ink":
-      p.polyline(a.points, a.color, a.width);
+      p.polyline(a.points, a.color, a.width, false, a.marker ? MARKER_OPACITY : 1);
+      break;
+    case "cloud":
+    case "check":
+    case "cross":
+      for (const l of symbolLines(a)) p.polyline(l, a.color, a.width);
       break;
     case "line":
     case "arrow":
@@ -238,7 +245,11 @@ export function annotContents(a: Annot, scale?: PageScale): string {
 function annotEntries(a: Annot, scale?: PageScale): Record<string, unknown> | null {
   switch (a.type) {
     case "ink":
-      return { Subtype: "Ink", InkList: [a.points.flatMap((p) => [p.x, p.y])], BS: { W: a.width }, C: rgbArr(a.color) };
+      return { Subtype: "Ink", InkList: [a.points.flatMap((p) => [p.x, p.y])], BS: { W: a.width }, C: rgbArr(a.color), CA: a.marker ? MARKER_OPACITY : undefined };
+    case "cloud":
+    case "check":
+    case "cross":
+      return { Subtype: "Ink", InkList: symbolLines(a).map((l) => l.flatMap((p) => [p.x, p.y])), BS: { W: a.width }, C: rgbArr(a.color) };
     case "line":
     case "arrow":
       return { Subtype: "Line", L: [a.a.x, a.a.y, a.b.x, a.b.y], LE: ["None", a.type === "arrow" ? "ClosedArrow" : "None"], BS: { W: a.width }, C: rgbArr(a.color), IC: a.type === "arrow" ? rgbArr(a.color) : undefined };
@@ -274,8 +285,10 @@ function annotEntries(a: Annot, scale?: PageScale): Record<string, unknown> | nu
 }
 
 /** Datensatz für verlustfreies Wiederöffnen */
+/** Daten zum verlustfreien Wiederöffnen – ohne die Verbindung zum Bauportal (gilt nur für die laufende Sitzung) */
 function dataRecord(a: Annot): string {
-  return JSON.stringify(a);
+  const { remote: _remote, ...rest } = a;
+  return JSON.stringify(rest);
 }
 
 export interface WriteOptions {

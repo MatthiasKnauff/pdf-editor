@@ -60,8 +60,30 @@ export class Session {
   }
   /** Änderungen außerhalb des Verlaufs (z. B. Kennwortschutz) */
   private extraDirty = false;
+  /** Mit dem Bauportal verbunden: diese Anmerkungen werden laufend übertragen und zählen nicht als ungespeichert */
+  portal: { transferred(a: Annot): boolean } | null = null;
+  private localKeys = new WeakMap<DocState, string>();
+  private localKey(s: DocState) {
+    let k = this.localKeys.get(s);
+    if (k === undefined) {
+      const p = this.portal!;
+      const annots = Object.fromEntries(Object.entries(s.annots).map(([id, l]) => [id, l.filter((a) => !p.transferred(a))]));
+      k = JSON.stringify({ ...s, annots });
+      this.localKeys.set(s, k);
+    }
+    return k;
+  }
   get dirty() {
-    return this.extraDirty || this.history.state !== this.savedState;
+    if (this.extraDirty) return true;
+    if (this.history.state === this.savedState) return false;
+    return this.portal ? this.localKey(this.history.state) !== this.localKey(this.savedState) : true;
+  }
+
+  /** Änderung von außen (Bauportal) in den aktuellen und alle früheren Stände übernehmen – keine Rückgängig-Stufe, nicht ungespeichert */
+  applyRemote(fn: (s: DocState) => DocState) {
+    this.history.mapAll(fn);
+    this.savedState = fn(this.savedState);
+    this.emit("state");
   }
 
   setProtection(p: Protection | null) {
@@ -167,6 +189,7 @@ export class Session {
 
   async closeAll() {
     await this.editChain;
+    this.portal = null;
     for (const s of this.sources) {
       await closePdf(s.doc);
       if (s.editDoc !== s.doc) await closePdf(s.editDoc);

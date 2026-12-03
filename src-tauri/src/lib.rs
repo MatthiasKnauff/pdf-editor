@@ -2,6 +2,7 @@ mod engine;
 mod fonts;
 mod log;
 mod print;
+mod portal;
 mod protect;
 mod textedit;
 
@@ -53,8 +54,27 @@ async fn write_file(request: Request<'_>) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
+/// PDF-Dateien und Bauportal-Links (pdfeditor://…) aus den Startargumenten
 fn pdf_args<I: IntoIterator<Item = String>>(args: I) -> Vec<String> {
-    args.into_iter().skip(1).filter(|a| a.to_lowercase().ends_with(".pdf")).collect()
+    args.into_iter()
+        .skip(1)
+        .filter(|a| {
+            let l = a.to_lowercase();
+            l.ends_with(".pdf") || l.starts_with("pdfeditor://")
+        })
+        .collect()
+}
+
+// ---- Bauportal ----
+
+#[tauri::command]
+async fn portal_bytes(url: String) -> Result<tauri::ipc::Response, String> {
+    Ok(tauri::ipc::Response::new(portal::bytes(&url).await?))
+}
+
+#[tauri::command]
+async fn portal_json(method: String, url: String, body: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+    portal::json(&method, &url, body).await
 }
 
 // ---- Automatische Sicherung (Ordner im Programmprofil) ----
@@ -281,6 +301,7 @@ pub fn run() {
             let files = pdf_args(args);
             let _ = app.emit("open-files", files);
         }))
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -313,6 +334,8 @@ pub fn run() {
             recovery_dir,
             recovery_list,
             recovery_remove,
+            portal_bytes,
+            portal_json,
             log_path,
             pdf_open,
             pdf_close,

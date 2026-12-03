@@ -2,7 +2,7 @@
 
 import type { Session } from "../core/session";
 import type { Annot, FontFamily, Pt, Rect } from "../core/types";
-import { annotBounds, dist, hasRect, hitTest, moveAnnot, normRect, scaleFromCalibration, uid } from "../core/geometry";
+import { annotBounds, dist, hasRect, hitTest, isLocked, moveAnnot, normRect, scaleFromCalibration, uid } from "../core/geometry";
 import type { PageView, Viewer } from "./viewer";
 import { FONT_CSS } from "./annotRender";
 import { runFamily } from "./textLayer";
@@ -12,7 +12,7 @@ import { settings } from "../core/settings";
 
 export type ToolId =
   | "select" | "hand" | "textedit" | "text" | "note" | "highlight" | "ink" | "line" | "arrow"
-  | "rect" | "ellipse" | "stamp" | "signature" | "image" | "measure" | "area" | "calibrate";
+  | "rect" | "ellipse" | "cloud" | "check" | "cross" | "marker" | "stamp" | "signature" | "image" | "measure" | "area" | "calibrate";
 
 export const TOOL_HINTS: Record<ToolId, string> = {
   select: "Klicken: Anmerkung wählen · Ziehen: verschieben · Entf: löschen · Doppelklick: Text bearbeiten",
@@ -26,6 +26,10 @@ export const TOOL_HINTS: Record<ToolId, string> = {
   arrow: "Pfeil ziehen (Umschalt: waagerecht/senkrecht)",
   rect: "Rechteck ziehen",
   ellipse: "Ellipse ziehen",
+  marker: "Mit dem Marker darüberstreichen",
+  cloud: "Rahmen ziehen: Änderungswolke",
+  check: "Klicken: Haken setzen (Ziehen: Größe wählen)",
+  cross: "Klicken: Kreuz setzen (Ziehen: Größe wählen)",
   stamp: "Klicken oder Rahmen ziehen: Stempel setzen",
   signature: "Klicken oder Rahmen ziehen: Unterschrift setzen",
   image: "Klicken oder Rahmen ziehen: Bild setzen",
@@ -33,6 +37,9 @@ export const TOOL_HINTS: Record<ToolId, string> = {
   area: "Eckpunkte klicken · Doppelklick oder Enter schließt · Rücktaste: Punkt zurück · Esc: abbrechen",
   calibrate: "Bekannte Strecke ziehen, dann echte Länge eingeben",
 };
+
+/** Werkzeuge zum Kommentieren (öffnen das Register „Kommentieren“) */
+export const COMMENT_TOOLS: ToolId[] = ["textedit", "text", "note", "highlight", "ink", "marker", "line", "arrow", "rect", "ellipse", "cloud", "check", "cross", "stamp", "signature", "image"];
 
 export interface Props {
   color: string;
@@ -184,7 +191,7 @@ export class Tools {
           this.viewer.content.setPointerCapture(e.pointerId);
           return;
         }
-        const hit = [...this.session.annotsOf(pv.ref.id)].reverse().find((a) => hitTest(a, pdf, tol));
+        const hit = [...this.session.annotsOf(pv.ref.id)].reverse().find((a) => !isLocked(a) && hitTest(a, pdf, tol));
         if (hit) {
           e.preventDefault();
           this.select(pv.ref.id, hit.id);
@@ -266,7 +273,7 @@ export class Tools {
     }
     // Zeichnen
     if (e.shiftKey && ["line", "arrow", "measure", "calibrate"].includes(d.tool)) p = snap(d.start, p);
-    if (d.tool === "ink") {
+    if (d.tool === "ink" || d.tool === "marker") {
       const last = d.points[d.points.length - 1];
       if (dist(last, p) * this.viewer.scale >= 1.5) d.points.push(p);
     } else {
@@ -302,12 +309,12 @@ export class Tools {
     const end = d.pv.vp.toPdf({ x: e.clientX - r.left, y: e.clientY - r.top });
     const dragged = dist(d.start, end) * this.viewer.scale > 4;
     // Platzieren per Klick (Stempel, Bilder)
-    if (["stamp", "signature", "image"].includes(d.tool)) {
+    if (["stamp", "signature", "image", "check", "cross"].includes(d.tool)) {
       const a = dragged && draft ? draft : this.build(d.tool, d.pv, d.start, end, [], true);
       if (a) this.commitNew(d.pv.ref.id, { ...a, id: uid("a") });
       return;
     }
-    if (!dragged && d.tool !== "ink") {
+    if (!dragged && d.tool !== "ink" && d.tool !== "marker") {
       this.viewer.redrawAnnots(d.pv.ref.id);
       return;
     }
@@ -338,7 +345,7 @@ export class Tools {
   /** oberste Anmerkung unter einem Punkt */
   annotAt(pv: PageView, p: Pt): Annot | null {
     const tol = 5 / this.viewer.scale;
-    return [...this.session.annotsOf(pv.ref.id)].reverse().find((a) => hitTest(a, p, tol)) ?? null;
+    return [...this.session.annotsOf(pv.ref.id)].reverse().find((a) => !isLocked(a) && hitTest(a, p, tol)) ?? null;
   }
 
   /** Inhalt bearbeiten (Doppelklick oder Kontextmenü); false = Art hat keinen Inhalt */
@@ -466,6 +473,16 @@ export class Tools {
     switch (tool) {
       case "ink":
         return { id, type: "ink", points: [...points], color: p.color, width: p.width };
+      case "marker":
+        return { id, type: "ink", points: [...points], color: p.color, width: Math.max(6, p.width * 5), marker: true };
+      case "cloud":
+        return { id, type: "cloud", rect: normRect(a, b), color: p.color, width: p.width };
+      case "check":
+      case "cross": {
+        // per Klick in fester Bildschirmgröße, per Ziehen so groß wie gezogen
+        const rect = click ? this.screenRect(pv, a, tool === "check" ? 23 : 20, tool === "check" ? 18 : 20) : normRect(a, b);
+        return { id, type: tool, rect, color: p.color, width: p.width, angle };
+      }
       case "line":
       case "arrow":
         return { id, type: tool, a, b, color: p.color, width: p.width };

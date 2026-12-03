@@ -2,7 +2,8 @@
 
 import type { Annot, FontFamily, PageScale, Pt, Rect } from "../core/types";
 import type { PageViewport } from "../core/viewport";
-import { annotBounds, areaLabel, centroid, hasRect, lengthLabel } from "../core/geometry";
+import { annotBounds, areaLabel, centroid, hasRect, lengthLabel, symbolLines } from "../core/geometry";
+import { MARKER_OPACITY } from "../core/annotations";
 import { uprightFrame, quadsOf } from "../core/annotations";
 
 const NS = "http://www.w3.org/2000/svg";
@@ -66,7 +67,14 @@ export function annotElement(a: Annot, vp: PageViewport, scale?: PageScale): SVG
   const k = vp.scale;
   switch (a.type) {
     case "ink":
-      return s("polyline", { points: pts(vp, a.points), fill: "none", stroke: a.color, "stroke-width": a.width * k, "stroke-linecap": "round", "stroke-linejoin": "round" });
+      return s("polyline", { points: pts(vp, a.points), fill: "none", stroke: a.color, "stroke-width": a.width * k, "stroke-linecap": "round", "stroke-linejoin": "round", ...(a.marker ? { "stroke-opacity": MARKER_OPACITY } : {}) });
+    case "cloud":
+    case "check":
+    case "cross": {
+      const g = s("g");
+      for (const l of symbolLines(a)) g.append(s("polyline", { points: pts(vp, l), fill: "none", stroke: a.color, "stroke-width": a.width * k, "stroke-linecap": "round", "stroke-linejoin": "round" }));
+      return g;
+    }
     case "line":
     case "arrow": {
       const g = s("g");

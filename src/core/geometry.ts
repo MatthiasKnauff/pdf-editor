@@ -98,6 +98,9 @@ export function annotBounds(a: Annot): Rect | null {
       return boundsOf([a.a, a.b]);
     case "rect":
     case "ellipse":
+    case "cloud":
+    case "check":
+    case "cross":
     case "highlight":
     case "underline":
     case "strike":
@@ -197,6 +200,49 @@ export function moveAnnot(a: Annot, dx: number, dy: number): Annot {
       return { ...a, rect: mvr(a.rect, dx, dy) };
   }
 }
+
+/** Bögen der Änderungswolke um ein Rechteck: [Anfang, Ende, Halbmesser], gleiche Teilung wie im Bauportal */
+export function cloudArcs(r: Rect, width: number): [Pt, Pt, number][] {
+  const soll = width * 12;
+  const c = [{ x: r.x, y: r.y }, { x: r.x + r.w, y: r.y }, { x: r.x + r.w, y: r.y + r.h }, { x: r.x, y: r.y + r.h }, { x: r.x, y: r.y }];
+  const out: [Pt, Pt, number][] = [];
+  for (let k = 0; k < 4; k++) {
+    const p = c[k], q = c[k + 1], l = Math.hypot(q.x - p.x, q.y - p.y);
+    if (!l) continue;
+    const n = Math.max(1, Math.round(l / soll)), rad = (l / n) * 0.6;
+    for (let i = 0; i < n; i++)
+      out.push([{ x: p.x + ((q.x - p.x) * i) / n, y: p.y + ((q.y - p.y) * i) / n }, { x: p.x + ((q.x - p.x) * (i + 1)) / n, y: p.y + ((q.y - p.y) * (i + 1)) / n }, rad]);
+  }
+  return out;
+}
+
+/** Linienzüge von Wolke, Haken und Kreuz im PDF-Raum – dieselben für Anzeige und Datei */
+export function symbolLines(a: Extract<Annot, { type: "cloud" | "check" | "cross" }>): Pt[][] {
+  const r = a.rect;
+  if (a.type === "cloud") {
+    // jeder Bogen nach außen gewölbt, als kurzer Linienzug
+    return [cloudArcs(r, a.width).flatMap(([p0, p1, rad], i) => {
+      const mx = (p0.x + p1.x) / 2, my = (p0.y + p1.y) / 2, dx = p1.x - p0.x, dy = p1.y - p0.y, l = Math.hypot(dx, dy) || 1;
+      const h = Math.sqrt(Math.max(0, rad * rad - (l / 2) ** 2));
+      const cx = mx - (dy / l) * h, cy = my + (dx / l) * h;
+      const w0 = Math.atan2(p0.y - cy, p0.x - cx);
+      let w1 = Math.atan2(p1.y - cy, p1.x - cx);
+      if (w1 < w0) w1 += 2 * Math.PI; // Mittelpunkt liegt innen: der kurze Bogen wölbt sich nach außen
+      return Array.from({ length: 9 }, (_, k): Pt => ({ x: cx + rad * Math.cos(w0 + ((w1 - w0) * k) / 8), y: cy + rad * Math.sin(w0 + ((w1 - w0) * k) / 8) })).slice(i ? 1 : 0);
+    })];
+  }
+  // Haken/Kreuz in aufrechten Einheiten (u nach rechts, v nach oben, 0…1 im Kasten), dann in die Laufrichtung gedreht
+  const rad = (a.angle * Math.PI) / 180, turned = Math.round(a.angle) % 180 !== 0;
+  const bw = turned ? r.h : r.w, bh = turned ? r.w : r.h;
+  const R = { x: Math.cos(rad), y: Math.sin(rad) }, U = { x: -Math.sin(rad), y: Math.cos(rad) };
+  const c = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+  const at = (u: number, v: number): Pt => ({ x: c.x + (u - 0.5) * bw * R.x + (v - 0.5) * bh * U.x, y: c.y + (u - 0.5) * bw * R.y + (v - 0.5) * bh * U.y });
+  if (a.type === "cross") return [[at(0, 0), at(1, 1)], [at(1, 0), at(0, 1)]];
+  return [[at(0, 0.8 / 1.8), at(0.7 / 2.3, 0), at(1, 1)]];
+}
+
+/** Striche anderer aus dem Bauportal: nur ansehen, nicht ändern */
+export const isLocked = (a: Annot) => !!a.remote && !a.remote.own;
 
 /** Anmerkungen mit einfachem Rechteck lassen sich in der Größe ändern (nicht: zeilenweise Markierungen) */
 export function hasRect(a: Annot): a is Extract<Annot, { rect: Rect }> {

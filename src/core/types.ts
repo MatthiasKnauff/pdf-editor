@@ -25,15 +25,21 @@ interface AnnotBase {
   /** Erstellt/zuletzt geändert (ISO-Datum) */
   created?: string;
   modified?: string;
+  /** Skizzenstrich im Bauportal (nur solange das Dokument verbunden ist, wird nicht in die Datei gespeichert) */
+  remote?: { id: string; own: boolean; by?: string };
 }
 
 export type FontFamily = "sans" | "serif" | "mono";
 
 export type Annot = AnnotBase &
   (
-    | { type: "ink"; points: Pt[]; color: RGB; width: number }
+    | { type: "ink"; points: Pt[]; color: RGB; width: number; marker?: boolean }
     | { type: "line" | "arrow"; a: Pt; b: Pt; color: RGB; width: number }
     | { type: "rect" | "ellipse"; rect: Rect; color: RGB; width: number; fill?: RGB }
+    /** Änderungswolke um ein Rechteck */
+    | { type: "cloud"; rect: Rect; color: RGB; width: number }
+    /** Haken und Kreuz (Prüfzeichen), aufrecht zur Ansicht beim Setzen */
+    | { type: "check" | "cross"; rect: Rect; color: RGB; width: number; angle: number }
     | {
         /** Textmarker, Unterstreichen, Durchstreichen; quads = einzelne Zeilen (sonst rect) */
         type: "highlight" | "underline" | "strike";

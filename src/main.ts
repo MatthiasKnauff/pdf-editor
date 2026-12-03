@@ -12,13 +12,14 @@ import type { Annot, DocState, PageRef, Rect } from "./core/types";
 import { showMenu } from "./ui/menu";
 import { Sidebar } from "./view/sidebar";
 import { checkForUpdates as checkUpdates } from "./features/updates";
+import { PortalSync, isPortalLink, loadPlan } from "./features/bauportal";
 import { askRestore, backup, discardBackup, findBackups, loadBackup } from "./features/recovery";
 import { tempDir } from "@tauri-apps/api/path";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { SCALE_PRESETS, annotBounds, moveAnnot, normRect, scaleFromRatio, uid } from "./core/geometry";
 import { baseName, joinPath, pickFolder, pickPdfs, pickSavePath, pickSavePathAny, readFile, startupFiles, writeFile } from "./core/io";
 import { Viewer } from "./view/viewer";
-import { Tools, TOOL_HINTS, isTyping, type ToolId } from "./view/tools";
+import { COMMENT_TOOLS, Tools, TOOL_HINTS, isTyping, type ToolId } from "./view/tools";
 import { Thumbnails } from "./view/thumbnails";
 import { setShowFormFields, showFormFields } from "./view/formLayer";
 import { Ribbon, type RibbonTab } from "./ui/ribbon";
@@ -67,6 +68,8 @@ interface Doc {
   search: Search;
   thumbs: Thumbnails;
   host: HTMLElement;
+  /** Plan aus dem Bauportal: laufender Abgleich der Skizzen */
+  portal?: PortalSync;
 }
 
 const docs: Doc[] = [];
@@ -181,7 +184,8 @@ function renderTabs() {
     if (!d.session.isOpen && docs.length === 1) continue;
     const name = d.session.isOpen ? d.session.name : "Neu";
     const close = el("button", { class: "doc-tab-close", title: "Schließen (Strg+W)" }, icon("close", 14));
-    const t = el("div", { class: "doc-tab" + (d === cur ? " active" : ""), role: "tab", title: d.session.path ?? name }, el("span", { class: "dirty" }, d.session.dirty ? "•" : ""), el("span", { class: "doc-tab-name" }, name), close);
+    const t = el("div", { class: "doc-tab" + (d === cur ? " active" : ""), role: "tab", title: d.portal ? d.portal.status.text : d.session.path ?? name }, el("span", { class: "dirty" }, d.session.dirty ? "•" : ""), d.portal ? icon("cloud", 14) : "", el("span", { class: "doc-tab-name" }, name), close);
+    if (d.portal && !d.portal.status.ok) t.classList.add("offline");
     t.addEventListener("click", () => activate(d));
     t.addEventListener("auxclick", (e) => e.button === 1 && void closeDoc(d));
     close.addEventListener("click", (e) => {
@@ -203,6 +207,7 @@ async function closeDoc(doc: Doc): Promise<boolean> {
   activate(doc);
   if (!(await confirmDiscard())) return false;
   void discardBackup(doc.key);
+  await closePortal(doc);
   await doc.session.closeAll();
   const i = docs.indexOf(doc);
   if (docs.length === 1) {
@@ -390,6 +395,10 @@ const tabs: RibbonTab[] = [
         { id: "arrow", label: "Pfeil", icon: "arrow", run: T("arrow") },
         { id: "rect", label: "Rechteck", icon: "rect", run: T("rect") },
         { id: "ellipse", label: "Ellipse", icon: "ellipse", run: T("ellipse") },
+        { id: "marker", label: "Marker", icon: "marker", run: T("marker") },
+        { id: "cloud", label: "Wolke", icon: "cloud", title: "Änderungswolke", run: T("cloud") },
+        { id: "check", label: "Haken", icon: "check", run: T("check") },
+        { id: "cross", label: "Kreuz", icon: "cross", run: T("cross") },
       ] },
       { label: "Einfügen", items: [
         { id: "stamp", label: "Stempel", icon: "stamp", big: true, run: T("stamp") },
@@ -459,10 +468,11 @@ const pageInput = el("input", { class: "page-input", type: "text", title: "Seite
 const pageCount = el("span", {});
 const sizeInfo = el("span", { class: "muted" });
 const scaleInfo = el("span", { class: "muted" });
+const portalInfo = el("span", { class: "portal-info" });
 const hint = el("span", { class: "hint" });
 const zoomLabel = el("button", { class: "zoom-label", title: "Zoom: auf 100 % (Originalgröße)" }, "100 %");
 const zoomSlider = el("input", { type: "range", min: "0", max: "1000", class: "zoom-slider", title: "Zoom" }) as HTMLInputElement;
-status.append(el("span", {}, "Seite "), pageInput, pageCount, sizeInfo, scaleInfo, hint, el("span", { class: "spacer" }), zoomLabel, zoomSlider);
+status.append(el("span", {}, "Seite "), pageInput, pageCount, sizeInfo, scaleInfo, portalInfo, hint, el("span", { class: "spacer" }), zoomLabel, zoomSlider);
 pageInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter") {
     const n = parseInt(pageInput.value, 10);
@@ -501,6 +511,8 @@ function updateStatus() {
     sizeInfo.textContent = "";
     scaleInfo.textContent = "";
   }
+  portalInfo.replaceChildren(...(cur.portal ? [icon("cloud", 14), cur.portal.status.text] : []));
+  portalInfo.classList.toggle("offline", !!cur.portal && !cur.portal.status.ok);
   zoomLabel.textContent = `${Math.round((viewer.scale / PX_PER_PT_100) * 100)} %`;
   zoomSlider.value = String(Math.round(scaleToSlider(viewer.scale)));
   hint.textContent = session.isOpen ? TOOL_HINTS[tools.tool] : "";
@@ -521,8 +533,7 @@ function zoomStep(dir: number) {
 function refreshUi() {
   const open = session.isOpen;
   app.classList.toggle("empty", !open);
-  for (const id of ["select", "hand", "textedit", "text", "note", "highlight", "ink", "line", "arrow", "rect", "ellipse", "stamp", "signature", "image", "measure", "area", "calibrate"])
-    ribbon.setActive(id, tools.tool === id);
+  for (const id of Object.keys(TOOL_HINTS)) ribbon.setActive(id, tools.tool === id);
   ribbon.setActive("formHl", showFormFields);
   ribbon.setEnabled("undo", session.canUndo);
   ribbon.setEnabled("redo", session.canRedo);
@@ -545,7 +556,7 @@ function setTool(t: ToolId) {
     return;
   }
   tools.setTool(t);
-  if (["textedit", "text", "note", "highlight", "ink", "line", "arrow", "rect", "ellipse", "stamp", "signature", "image"].includes(t) && ribbon.active !== "comment") ribbon.show("comment");
+  if (COMMENT_TOOLS.includes(t) && ribbon.active !== "comment") ribbon.show("comment");
 }
 
 // ---------- Öffnen / Speichern ----------
@@ -625,6 +636,10 @@ async function openFile(path?: string) {
 
 async function openPaths(paths: string[]) {
   for (const p of paths) {
+    if (isPortalLink(p)) {
+      await openPortal(p);
+      continue;
+    }
     // schon offen? dann nur hinwechseln
     const open = docs.find((d) => d.session.path === p);
     if (open) {
@@ -640,6 +655,39 @@ async function openPaths(paths: string[]) {
       await alertBox("Öffnen fehlgeschlagen", String(e));
     }
   }
+}
+
+/** Plan aus dem Bauportal öffnen (Link pdfeditor://open?u=…) und die Skizzen abgleichen */
+async function openPortal(link: string) {
+  const bar = progress("Plan wird aus dem Bauportal geladen", false);
+  try {
+    const { plan, pdf } = await loadPlan(link);
+    bar.close();
+    const open = docs.find((d) => d.portal?.plan.striche === plan.striche);
+    if (open) return activate(open);
+    const doc = docForNewFile();
+    await loadBytes(pdf, plan.name, null);
+    if (!doc.session.isOpen) return;
+    doc.portal = new PortalSync(doc.session, plan, (st) => {
+      renderTabs();
+      if (doc === cur) updateStatus();
+      if (!st.ok) toast(st.text, "error", 5000);
+    });
+    renderTabs();
+    updateStatus();
+    toast(`Verbunden mit dem Bauportal – Ihre Skizzen werden sofort übertragen${plan.wer ? ` (als ${plan.wer})` : ""}.`, "info", 4500);
+  } catch (e) {
+    bar.close();
+    await alertBox("Bauportal", `Der Plan konnte nicht geladen werden: ${String(e).replace(/^Error: /, "")}`);
+  }
+}
+
+/** Abgleich beenden – vorher Ausstehendes übertragen */
+async function closePortal(doc: Doc) {
+  if (!doc.portal) return;
+  await doc.portal.flush();
+  doc.portal.stop();
+  doc.portal = undefined;
 }
 
 async function openFiles(files: File[]) {
@@ -1257,13 +1305,16 @@ window.addEventListener("drop", (e) => e.preventDefault());
 // Schließen mit ungespeicherten Änderungen (alle Register)
 void appWindow.onCloseRequested(async (e) => {
   const dirty = docs.filter((d) => d.session.dirty);
-  if (!dirty.length) return;
+  if (!dirty.length && !docs.some((d) => d.portal)) return;
   e.preventDefault();
   for (const d of dirty) {
     activate(d);
     if (!(await confirmDiscard())) return;
   }
-  for (const d of docs) await discardBackup(d.key);
+  for (const d of docs) {
+    await closePortal(d);
+    await discardBackup(d.key);
+  }
   await appWindow.destroy();
 });
 

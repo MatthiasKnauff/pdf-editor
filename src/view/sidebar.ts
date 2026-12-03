@@ -19,11 +19,11 @@ export interface SidebarHooks {
 }
 
 const TYPE_ICON: Partial<Record<Annot["type"], IconName>> = {
-  ink: "ink", line: "line", arrow: "arrow", rect: "rect", ellipse: "ellipse", highlight: "highlight", underline: "underline",
+  ink: "ink", line: "line", arrow: "arrow", rect: "rect", ellipse: "ellipse", cloud: "cloud", check: "check", cross: "cross", highlight: "highlight", underline: "underline",
   strike: "strike", text: "text", note: "note", image: "signature", stamp: "stamp", textedit: "textEdit", measure: "measure", area: "area",
 };
 const TYPE_LABEL: Partial<Record<Annot["type"], string>> = {
-  ink: "Freihand", line: "Linie", arrow: "Pfeil", rect: "Rechteck", ellipse: "Ellipse", highlight: "Markierung", underline: "Unterstreichung",
+  ink: "Freihand", line: "Linie", arrow: "Pfeil", rect: "Rechteck", ellipse: "Ellipse", cloud: "Wolke", check: "Haken", cross: "Kreuz", highlight: "Markierung", underline: "Unterstreichung",
   strike: "Durchstreichung", text: "Textfeld", note: "Kommentar", image: "Bild/Unterschrift", stamp: "Stempel", textedit: "Textänderung",
   measure: "Länge", area: "Fläche",
 };

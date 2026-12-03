@@ -300,3 +300,8 @@ kbd { background: #f3f3f3; border: 1px solid #d0d0d0; border-bottom-width: 2px; 
 .att-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 12px; }
 .att-main b { overflow: hidden; text-overflow: ellipsis; }
 .dlg pre.notes { max-height: 220px; overflow: auto; white-space: pre-wrap; background: #f6f7f9; border: 1px solid var(--line, #e1e4e8); border-radius: 6px; padding: 8px 10px; font: 12px/1.45 inherit; }
+
+/* Bauportal */
+.portal-info { display: inline-flex; align-items: center; gap: 4px; color: #0e8a7e; }
+.portal-info.offline, .doc-tab.offline .icon { color: #d64541; --ic: #d64541; }
+.doc-tab > .icon { margin-right: -2px; }
