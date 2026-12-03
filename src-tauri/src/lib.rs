@@ -1,0 +1,136 @@
+mod engine;
+
+use engine::{DocInfo, EngineHandle, TextRun};
+use percent_encoding::percent_decode_str;
+use tauri::ipc::{InvokeBody, Request, Response};
+use tauri::Manager;
+
+fn header(request: &Request<'_>, name: &str) -> Option<String> {
+    request
+        .headers()
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| percent_decode_str(v).decode_utf8_lossy().to_string())
+}
+
+fn raw_body(request: &Request<'_>) -> Result<Vec<u8>, String> {
+    match request.body() {
+        InvokeBody::Raw(data) => Ok(data.clone()),
+        _ => Err("Keine Binärdaten erhalten".into()),
+    }
+}
+
+/// Datei vollständig lesen und als Binärdaten an die Oberfläche geben.
+#[tauri::command]
+async fn read_file(path: String) -> Result<Response, String> {
+    tauri::async_runtime::spawn_blocking(move || std::fs::read(&path))
+        .await
+        .map_err(|e| e.to_string())?
+        .map(Response::new)
+        .map_err(|e| format!("Datei konnte nicht gelesen werden: {e}"))
+}
+
+/// Binärdaten speichern. Pfad URL-kodiert im Header „path“, Daten als roher Body.
+#[tauri::command]
+async fn write_file(request: Request<'_>) -> Result<(), String> {
+    let path = header(&request, "path").ok_or("Kein Speicherpfad angegeben")?;
+    let data = raw_body(&request)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        // erst Temp-Datei, dann umbenennen: kein halbes PDF bei Fehlern
+        let tmp = format!("{path}.speichern.tmp");
+        std::fs::write(&tmp, data).map_err(|e| format!("Speichern fehlgeschlagen: {e}"))?;
+        std::fs::rename(&tmp, &path).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("Speichern fehlgeschlagen – ist die Datei noch in einem anderen Programm geöffnet? ({e})")
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// PDF, mit dem die App gestartet wurde („Öffnen mit“ / Doppelklick).
+#[tauri::command]
+fn startup_file() -> Option<String> {
+    std::env::args().skip(1).find(|a| a.to_lowercase().ends_with(".pdf"))
+}
+
+/// PDF in der Engine öffnen. Daten als roher Body, Passwort optional im Header.
+#[tauri::command]
+async fn pdf_open(engine: tauri::State<'_, EngineHandle>, request: Request<'_>) -> Result<DocInfo, String> {
+    let bytes = raw_body(&request)?;
+    let password = header(&request, "password");
+    engine.run(move |e| e.open(bytes, password)).await
+}
+
+#[tauri::command]
+async fn pdf_close(engine: tauri::State<'_, EngineHandle>, doc: u32) -> Result<(), String> {
+    engine
+        .run(move |e| {
+            e.close(doc);
+            Ok(())
+        })
+        .await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn pdf_render(
+    engine: tauri::State<'_, EngineHandle>,
+    doc: u32,
+    page: i32,
+    full_w: i32,
+    full_h: i32,
+    rot: i32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    print: Option<bool>,
+) -> Result<Response, String> {
+    let print = print.unwrap_or(false);
+    engine
+        .run(move |e| e.render(doc, page, full_w, full_h, rot, x, y, w, h, print))
+        .await
+        .map(Response::new)
+}
+
+#[tauri::command]
+async fn pdf_text(engine: tauri::State<'_, EngineHandle>, doc: u32, page: i32) -> Result<Vec<TextRun>, String> {
+    engine.run(move |e| e.text(doc, page)).await
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let mut dirs = Vec::new();
+            if let Ok(d) = std::env::var("PDFIUM_DIR") {
+                dirs.push(d.into());
+            }
+            if let Ok(d) = app.path().resource_dir() {
+                dirs.push(d.join("pdfium"));
+                dirs.push(d);
+            }
+            if let Some(d) = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.to_path_buf())) {
+                dirs.push(d);
+            }
+            let engine = EngineHandle::start(dirs).map_err(|e| format!("PDF-Engine (PDFium) fehlt: {e}"))?;
+            app.manage(engine);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            read_file,
+            write_file,
+            startup_file,
+            pdf_open,
+            pdf_close,
+            pdf_render,
+            pdf_text
+        ])
+        .run(tauri::generate_context!())
+        .expect("Fehler beim Starten des PDF-Editors");
+}
+
+#[cfg(test)]
+mod tests;

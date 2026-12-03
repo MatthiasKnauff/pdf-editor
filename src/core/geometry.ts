@@ -1,0 +1,194 @@
+import type { Annot, Pt, Rect, PageScale } from "./types";
+
+let counter = 0;
+export function uid(prefix = "id"): string {
+  counter += 1;
+  return `${prefix}-${Date.now().toString(36)}-${counter.toString(36)}`;
+}
+
+export const dist = (a: Pt, b: Pt) => Math.hypot(b.x - a.x, b.y - a.y);
+
+/** Fläche eines Polygons (Gaußsche Trapezformel), immer positiv */
+export function polygonArea(pts: Pt[]): number {
+  let s = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    const q = pts[(i + 1) % pts.length];
+    s += p.x * q.y - q.x * p.y;
+  }
+  return Math.abs(s) / 2;
+}
+
+export function polygonPerimeter(pts: Pt[]): number {
+  let s = 0;
+  for (let i = 0; i < pts.length; i++) s += dist(pts[i], pts[(i + 1) % pts.length]);
+  return s;
+}
+
+/** Zahl im deutschen Format, z. B. 1.234,56 */
+export function fmt(n: number, digits = 2): string {
+  return n.toLocaleString("de-DE", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+/** 1 PDF-Punkt = 1/72 Zoll = 0,3528 mm auf dem Papier */
+export const METERS_PER_POINT_PAPER = 0.0254 / 72;
+
+export function scaleFromRatio(denominator: number): PageScale {
+  return { metersPerPoint: METERS_PER_POINT_PAPER * denominator, label: `1:${denominator}` };
+}
+
+export const SCALE_PRESETS = [1, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000];
+
+/** Maßstab aus einer bekannten Strecke: Länge in Punkt und echte Länge in Metern */
+export function scaleFromCalibration(lengthPt: number, meters: number): PageScale {
+  const mpp = meters / lengthPt;
+  const ratio = mpp / METERS_PER_POINT_PAPER;
+  return { metersPerPoint: mpp, label: `kalibriert (≈ 1:${Math.round(ratio)})` };
+}
+
+export function lengthLabel(a: Pt, b: Pt, scale?: PageScale): string {
+  const d = dist(a, b);
+  if (!scale) return `${fmt(d * 25.4 / 72, 1)} mm (Papier)`;
+  return `${fmt(d * scale.metersPerPoint)} m`;
+}
+
+export function areaLabel(pts: Pt[], scale?: PageScale): string {
+  const a = polygonArea(pts);
+  const u = polygonPerimeter(pts);
+  if (!scale) {
+    const mm = 25.4 / 72;
+    return `${fmt(a * mm * mm / 100, 1)} cm² (Papier)`;
+  }
+  const m = scale.metersPerPoint;
+  return `${fmt(a * m * m)} m²  ·  U = ${fmt(u * m)} m`;
+}
+
+export function normRect(a: Pt, b: Pt): Rect {
+  return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) };
+}
+
+function boundsOf(pts: Pt[]): Rect {
+  const xs = pts.map((p) => p.x);
+  const ys = pts.map((p) => p.y);
+  const x = Math.min(...xs);
+  const y = Math.min(...ys);
+  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+}
+
+/** Umgebendes Rechteck einer Anmerkung im PDF-Raum (für Auswahl/Treffer) */
+export function annotBounds(a: Annot): Rect | null {
+  switch (a.type) {
+    case "ink":
+    case "area":
+      return boundsOf(a.points);
+    case "line":
+    case "arrow":
+    case "measure":
+      return boundsOf([a.a, a.b]);
+    case "rect":
+    case "ellipse":
+    case "highlight":
+    case "image":
+    case "stamp":
+    case "textedit":
+      return a.rect;
+    case "text": {
+      const lines = a.text.split("\n");
+      const w = Math.max(...lines.map((l) => l.length)) * a.size * 0.55;
+      const h = lines.length * a.size * 1.2;
+      // grob, abhängig von der Laufrichtung
+      const rad = (a.angle * Math.PI) / 180;
+      const dx = { x: Math.cos(rad), y: Math.sin(rad) };
+      const dy = { x: Math.sin(rad), y: -Math.cos(rad) }; // Zeilen nach „unten“
+      const p0 = { x: a.pos.x - dy.x * a.size, y: a.pos.y - dy.y * a.size };
+      const pts = [
+        p0,
+        { x: p0.x + dx.x * w, y: p0.y + dx.y * w },
+        { x: p0.x + dy.x * h, y: p0.y + dy.y * h },
+        { x: p0.x + dx.x * w + dy.x * h, y: p0.y + dx.y * w + dy.y * h },
+      ];
+      return boundsOf(pts);
+    }
+    case "note":
+      return { x: a.pos.x, y: a.pos.y - 18, w: 18, h: 18 };
+    case "ocr":
+      return null;
+  }
+}
+
+function inRect(p: Pt, r: Rect, tol: number) {
+  return p.x >= r.x - tol && p.x <= r.x + r.w + tol && p.y >= r.y - tol && p.y <= r.y + r.h + tol;
+}
+
+function segDist(p: Pt, a: Pt, b: Pt): number {
+  const l2 = (b.x - a.x) ** 2 + (b.y - a.y) ** 2;
+  if (l2 === 0) return dist(p, a);
+  let t = ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / l2;
+  t = Math.max(0, Math.min(1, t));
+  return dist(p, { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) });
+}
+
+/** Trifft der Punkt die Anmerkung? tol in PDF-Punkt */
+export function hitTest(a: Annot, p: Pt, tol: number): boolean {
+  switch (a.type) {
+    case "ink":
+      for (let i = 1; i < a.points.length; i++)
+        if (segDist(p, a.points[i - 1], a.points[i]) <= tol + a.width / 2) return true;
+      return a.points.length === 1 && dist(p, a.points[0]) <= tol;
+    case "line":
+    case "arrow":
+    case "measure":
+      return segDist(p, a.a, a.b) <= tol + 2;
+    case "area": {
+      for (let i = 0; i < a.points.length; i++)
+        if (segDist(p, a.points[i], a.points[(i + 1) % a.points.length]) <= tol + 2) return true;
+      return false;
+    }
+    case "rect":
+    case "ellipse": {
+      if (a.fill) return inRect(p, a.rect, tol);
+      const r = a.rect;
+      const inner = { x: r.x + tol + a.width, y: r.y + tol + a.width, w: r.w - 2 * (tol + a.width), h: r.h - 2 * (tol + a.width) };
+      return inRect(p, r, tol) && !(inner.w > 0 && inner.h > 0 && inRect(p, inner, 0));
+    }
+    default: {
+      const b = annotBounds(a);
+      return !!b && inRect(p, b, tol);
+    }
+  }
+}
+
+const mv = (p: Pt, dx: number, dy: number): Pt => ({ x: p.x + dx, y: p.y + dy });
+const mvr = (r: Rect, dx: number, dy: number): Rect => ({ ...r, x: r.x + dx, y: r.y + dy });
+
+/** Anmerkung verschieben (gibt eine neue Anmerkung zurück) */
+export function moveAnnot(a: Annot, dx: number, dy: number): Annot {
+  switch (a.type) {
+    case "ink":
+    case "area":
+      return { ...a, points: a.points.map((p) => mv(p, dx, dy)) };
+    case "line":
+    case "arrow":
+    case "measure":
+      return { ...a, a: mv(a.a, dx, dy), b: mv(a.b, dx, dy) };
+    case "text":
+    case "note":
+      return { ...a, pos: mv(a.pos, dx, dy) };
+    case "ocr":
+      return a;
+    default:
+      return { ...a, rect: mvr(a.rect, dx, dy) };
+  }
+}
+
+/** Anmerkungen mit Rechteck lassen sich in der Größe ändern */
+export function hasRect(a: Annot): a is Extract<Annot, { rect: Rect }> {
+  return "rect" in a;
+}
+
+/** Hex-Farbe -> [r,g,b] im Bereich 0..1 */
+export function hexToRgb01(hex: string): [number, number, number] {
+  const h = hex.replace("#", "");
+  const n = parseInt(h.length === 3 ? h.split("").map((c) => c + c).join("") : h, 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}

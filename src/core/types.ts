@@ -1,0 +1,88 @@
+// Gemeinsame Datentypen. Alle Koordinaten von Anmerkungen liegen im
+// PDF-Benutzerraum der (ungedrehten) Originalseite: Einheit Punkt (1/72 Zoll),
+// Ursprung unten links, y nach oben. So passen sie direkt zu pdf-lib und
+// bleiben beim Drehen/Umsortieren der Seiten unverändert.
+
+export type Pt = { x: number; y: number };
+export type Rect = { x: number; y: number; w: number; h: number };
+export type RGB = string; // "#rrggbb"
+
+/** Eine Seite im Dokument. src = Index der Quelldatei, -1 = leere Seite. */
+export interface PageRef {
+  id: string;
+  src: number;
+  index: number;
+  /** zusätzliche Drehung durch den Nutzer (0/90/180/270), zur Originaldrehung addiert */
+  rot: number;
+  /** nur für leere Seiten: Größe in Punkt */
+  size?: { w: number; h: number };
+}
+
+interface AnnotBase {
+  id: string;
+}
+
+export type FontFamily = "sans" | "serif" | "mono";
+
+export type Annot = AnnotBase &
+  (
+    | { type: "ink"; points: Pt[]; color: RGB; width: number }
+    | { type: "line" | "arrow"; a: Pt; b: Pt; color: RGB; width: number }
+    | { type: "rect" | "ellipse"; rect: Rect; color: RGB; width: number; fill?: RGB }
+    | { type: "highlight"; rect: Rect; color: RGB }
+    | {
+        type: "text";
+        pos: Pt; // Grundlinie der ersten Zeile, links
+        text: string;
+        size: number;
+        color: RGB;
+        angle: number; // Laufrichtung im PDF-Raum in Grad
+        font: FontFamily;
+      }
+    | { type: "note"; pos: Pt; text: string; color: RGB }
+    | { type: "image"; rect: Rect; dataUrl: string; angle: number }
+    | { type: "stamp"; rect: Rect; text: string; sub: string; color: RGB; angle: number }
+    | {
+        /** vorhandenen Text ersetzen: Fläche abdecken und neuen Text schreiben */
+        type: "textedit";
+        rect: Rect;
+        text: string;
+        original: string;
+        size: number;
+        color: RGB;
+        angle: number;
+        font: FontFamily;
+        bold: boolean;
+      }
+    | { type: "measure"; a: Pt; b: Pt; color: RGB }
+    | { type: "area"; points: Pt[]; color: RGB }
+    | { type: "ocr"; words: OcrWord[] }
+  );
+
+export type AnnotType = Annot["type"];
+
+export interface OcrWord {
+  text: string;
+  rect: Rect;
+}
+
+/** Maßstab einer Seite: wie viele Meter entspricht 1 PDF-Punkt */
+export interface PageScale {
+  metersPerPoint: number;
+  label: string; // z. B. "1:100" oder "kalibriert"
+}
+
+export type FormValue = string | boolean;
+
+/** Kompletter, rückgängig machbarer Zustand eines Dokuments */
+export interface DocState {
+  pages: PageRef[];
+  annots: Record<string, Annot[]>; // je Seiten-ID
+  scales: Record<string, PageScale>; // je Seiten-ID
+  form: Record<string, FormValue>; // Feldname -> Wert (nur geänderte Felder)
+}
+
+export interface SourceFile {
+  name: string;
+  bytes: Uint8Array;
+}
