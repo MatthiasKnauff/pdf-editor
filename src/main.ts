@@ -8,8 +8,9 @@ import { PasswordRequired, closePdf, openPdf, protectPdf, renderTile } from "./c
 import { PageViewport } from "./core/viewport";
 import { initName, onSettings, settings } from "./core/settings";
 import { openBackstage, type BackstagePage } from "./features/backstage";
-import type { Annot, DocState, PageRef } from "./core/types";
-import { SCALE_PRESETS, scaleFromRatio, uid } from "./core/geometry";
+import type { Annot, DocState, PageRef, Rect } from "./core/types";
+import { showMenu } from "./ui/menu";
+import { SCALE_PRESETS, moveAnnot, normRect, scaleFromRatio, uid } from "./core/geometry";
 import { baseName, joinPath, pickFolder, pickPdfs, pickSavePath, readFile, startupFiles, writeFile } from "./core/io";
 import { Viewer } from "./view/viewer";
 import { Tools, TOOL_HINTS, isTyping, type ToolId } from "./view/tools";
@@ -79,6 +80,7 @@ function createDoc(): Doc {
     onZoom: () => doc === cur && updateStatus(),
   });
   doc.viewer = v;
+  v.content.addEventListener("contextmenu", (e) => onPageContextMenu(e));
   doc.tools = new Tools(s, v, () => doc === cur && refreshUi());
   doc.search = new Search(s, v, () => v.redrawAnnots());
   host.append(doc.search.el);
@@ -935,34 +937,186 @@ async function resetForm() {
 }
 
 function pageMenu(ids: string[], x: number, y: number) {
-  document.querySelector(".ctx")?.remove();
-  const menu = el("div", { class: "ctx" });
-  const item = (label: string, f: () => void) => {
-    const b = el("button", {}, label);
-    b.onclick = () => {
-      menu.remove();
-      f();
-    };
-    menu.append(b);
-  };
-  item("Rechts drehen", () => rotatePages(ids, 90));
-  item("Links drehen", () => rotatePages(ids, -90));
-  item(ids.length > 1 ? `${ids.length} Seiten extrahieren …` : "Seite extrahieren …", () => void extractPages(ids));
-  item("Leere Seite danach", () => {
-    viewer.goTo(session.state.pages.findIndex((p) => p.id === ids[ids.length - 1]));
-    insertBlank();
-  });
-  item("Seiten aus Datei danach einfügen …", () => {
-    viewer.currentIndex = session.state.pages.findIndex((p) => p.id === ids[ids.length - 1]);
-    void insertFromDialog();
-  });
-  item(ids.length > 1 ? `${ids.length} Seiten löschen` : "Seite löschen", () => void deletePages(ids));
-  menu.style.left = `${x}px`;
-  menu.style.top = `${y}px`;
-  document.body.append(menu);
-  const r = menu.getBoundingClientRect();
-  if (r.bottom > window.innerHeight) menu.style.top = `${window.innerHeight - r.height - 4}px`;
-  setTimeout(() => document.addEventListener("pointerdown", (e) => !menu.contains(e.target as Node) && menu.remove(), { once: true }), 0);
+  const n = ids.length;
+  showMenu([
+    { label: "Rechts drehen", icon: "rotateRight", run: () => rotatePages(ids, 90) },
+    { label: "Links drehen", icon: "rotateLeft", run: () => rotatePages(ids, -90) },
+    "-",
+    { label: n > 1 ? `${n} Seiten extrahieren …` : "Seite extrahieren …", icon: "extract", run: () => void extractPages(ids) },
+    { label: "Leere Seite danach", icon: "blank", run: () => {
+      viewer.goTo(session.state.pages.findIndex((p) => p.id === ids[n - 1]));
+      insertBlank();
+    } },
+    { label: "Seiten aus Datei danach einfügen …", icon: "insert", run: () => {
+      viewer.currentIndex = session.state.pages.findIndex((p) => p.id === ids[n - 1]);
+      void insertFromDialog();
+    } },
+    "-",
+    { label: n > 1 ? `${n} Seiten löschen` : "Seite löschen", icon: "trash", danger: true, run: () => void deletePages(ids) },
+  ], x, y);
+}
+
+// ---------- Anmerkungen: Zwischenablage, Reihenfolge, Eigenschaften ----------
+let clip: Annot[] = [];
+
+function copySelected() {
+  const a = tools.selected();
+  if (!a) return false;
+  clip = [structuredClone(a)];
+  toast("Kopiert", "info", 1200);
+  return true;
+}
+
+function pasteAnnots(pageId?: string) {
+  if (!clip.length) return;
+  const ref = pageId ? session.pageOf(pageId) : currentRef();
+  if (!ref) return;
+  // leicht versetzt, damit die Kopie sichtbar ist
+  const added = clip.map((a) => ({ ...moveAnnot(a, 12, -12), id: uid("a"), created: new Date().toISOString(), modified: undefined }));
+  clip = added.map((a) => structuredClone(a));
+  session.setAnnots(ref.id, [...session.annotsOf(ref.id), ...added]);
+  tools.select(ref.id, added[added.length - 1].id);
+}
+
+function duplicateSelected() {
+  if (!tools.selection || !copySelected()) return;
+  pasteAnnots(tools.selection.pageId);
+}
+
+function reorder(front: boolean) {
+  const sel = tools.selection;
+  if (!sel) return;
+  const list = session.annotsOf(sel.pageId);
+  const a = list.find((x) => x.id === sel.id);
+  if (!a) return;
+  const rest = list.filter((x) => x.id !== sel.id);
+  session.setAnnots(sel.pageId, front ? [...rest, a] : [a, ...rest]);
+}
+
+/** Eigenschaften einer Anmerkung (Farbe, Strich, Füllung, Größe, Text) */
+async function annotProperties(pageId: string, a: Annot) {
+  const rows: HTMLElement[] = [];
+  const get: (() => Partial<Annot>)[] = [];
+  if ("color" in a) {
+    const c = el("input", { type: "color", value: a.color }) as HTMLInputElement;
+    rows.push(el("label", { class: "bs-prop" }, el("span", {}, "Farbe"), c));
+    get.push(() => ({ color: c.value }) as Partial<Annot>);
+  }
+  if ("width" in a) {
+    const w = el("input", { type: "number", min: "0.25", max: "50", step: "0.25", value: String(a.width) }) as HTMLInputElement;
+    rows.push(el("label", { class: "bs-prop" }, el("span", {}, "Strichstärke (pt)"), w));
+    get.push(() => ({ width: Math.max(0.25, Number(w.value) || 1) }) as Partial<Annot>);
+  }
+  if (a.type === "rect" || a.type === "ellipse") {
+    const on = el("input", { type: "checkbox" }) as HTMLInputElement;
+    on.checked = !!a.fill;
+    const f = el("input", { type: "color", value: a.fill ?? "#ffffff" }) as HTMLInputElement;
+    rows.push(el("label", { class: "bs-prop" }, el("span", {}, "Füllung"), el("div", { class: "row" }, on, f)));
+    get.push(() => ({ fill: on.checked ? f.value : undefined }) as Partial<Annot>);
+  }
+  if (a.type === "text") {
+    const sz = el("input", { type: "number", min: "4", max: "200", value: String(a.size) }) as HTMLInputElement;
+    rows.push(el("label", { class: "bs-prop" }, el("span", {}, "Schriftgröße (pt)"), sz));
+    get.push(() => ({ size: Math.max(4, Number(sz.value) || 12) }) as Partial<Annot>);
+  }
+  if (a.type === "text" || a.type === "note") {
+    const t = el("textarea", { rows: "4" }) as HTMLTextAreaElement;
+    t.value = a.text;
+    rows.push(el("label", { class: "field" }, el("span", {}, "Text"), t));
+    get.push(() => ({ text: t.value }) as Partial<Annot>);
+  }
+  if (a.type === "stamp") {
+    const t = el("input", { type: "text", value: a.text }) as HTMLInputElement;
+    const sub = el("input", { type: "text", value: a.sub }) as HTMLInputElement;
+    rows.push(el("label", { class: "bs-prop" }, el("span", {}, "Stempeltext"), t), el("label", { class: "bs-prop" }, el("span", {}, "Zusatzzeile"), sub));
+    get.push(() => ({ text: t.value.toUpperCase(), sub: sub.value }) as Partial<Annot>);
+  }
+  const info = [a.author ? `Verfasser: ${a.author}` : "", a.created ? `Erstellt: ${new Date(a.created).toLocaleString("de-DE")}` : "", a.modified ? `Geändert: ${new Date(a.modified).toLocaleString("de-DE")}` : ""].filter(Boolean);
+  if (info.length) rows.push(el("p", { class: "muted" }, info.join(" · ")));
+  const ok = await modal({ title: "Eigenschaften", body: el("div", { class: "props-dlg" }, ...rows), buttons: [{ label: "Abbrechen", value: false }, { label: "Übernehmen", value: true, primary: true }], cancelValue: false });
+  if (!ok) return;
+  session.replaceAnnot(pageId, Object.assign({}, a, ...get.map((g) => g())) as Annot);
+}
+
+const LABELS: Partial<Record<Annot["type"], string>> = {
+  ink: "Freihand", line: "Linie", arrow: "Pfeil", rect: "Rechteck", ellipse: "Ellipse", highlight: "Markierung",
+  underline: "Unterstreichung", strike: "Durchstreichung", text: "Textfeld", note: "Kommentar", image: "Bild/Unterschrift",
+  stamp: "Stempel", textedit: "Textänderung", measure: "Längenmessung", area: "Flächenmessung",
+};
+
+/** Textauswahl auf der Seite in PDF-Rechtecke je Zeile umrechnen */
+function selectionQuads(pv: { el: HTMLElement; vp: PageViewport }, range: Range): Rect[] {
+  const pr = pv.el.getBoundingClientRect();
+  const rects = [...range.getClientRects()].filter((r) => r.width > 1 && r.height > 1);
+  // Zeilen zusammenfassen (gleiche Höhe)
+  const lines: DOMRect[] = [];
+  for (const r of rects) {
+    const same = lines.find((l) => Math.abs(l.top + l.height / 2 - (r.top + r.height / 2)) < Math.min(l.height, r.height) / 2);
+    if (same) {
+      const x0 = Math.min(same.left, r.left);
+      const x1 = Math.max(same.right, r.right);
+      const y0 = Math.min(same.top, r.top);
+      const y1 = Math.max(same.bottom, r.bottom);
+      lines[lines.indexOf(same)] = new DOMRect(x0, y0, x1 - x0, y1 - y0);
+    } else lines.push(r);
+  }
+  return lines.map((l) => normRect(pv.vp.toPdf({ x: l.left - pr.left, y: l.top - pr.top }), pv.vp.toPdf({ x: l.right - pr.left, y: l.bottom - pr.top })));
+}
+
+function onPageContextMenu(e: MouseEvent) {
+  if (!session.isOpen) return;
+  const loc = viewer.locate({ x: e.clientX, y: e.clientY });
+  if (!loc) return;
+  e.preventDefault();
+  const { pv, pdf } = loc;
+  const ro = session.readOnly;
+  // 1. Textauswahl
+  const sel = window.getSelection();
+  if (sel && !sel.isCollapsed && sel.rangeCount && pv.textEl.contains(sel.anchorNode)) {
+    const quads = selectionQuads(pv, sel.getRangeAt(0));
+    const text = sel.toString();
+    showMenu([
+      { label: "Kopieren", icon: "copy", hint: "Strg+C", run: () => void navigator.clipboard.writeText(text).then(() => toast("Text kopiert", "info", 1200)) },
+      "-",
+      { label: "Markieren", icon: "highlight", disabled: ro, run: () => (tools.markText(pv.ref.id, "highlight", quads), sel.removeAllRanges()) },
+      { label: "Unterstreichen", icon: "underline", disabled: ro, run: () => (tools.markText(pv.ref.id, "underline", quads), sel.removeAllRanges()) },
+      { label: "Durchstreichen", icon: "strike", disabled: ro, run: () => (tools.markText(pv.ref.id, "strike", quads), sel.removeAllRanges()) },
+    ], e.clientX, e.clientY);
+    return;
+  }
+  // 2. Anmerkung
+  const a = ro ? null : tools.annotAt(pv, pdf);
+  if (a) {
+    if (tools.tool !== "select") tools.setTool("select");
+    tools.select(pv.ref.id, a.id);
+    const editable = ["text", "textedit", "note", "stamp"].includes(a.type);
+    showMenu([
+      ...(editable ? [{ label: "Bearbeiten", icon: "edit" as const, run: () => tools.editAnnot(pv, a) }] : []),
+      { label: `Eigenschaften (${LABELS[a.type] ?? a.type}) …`, icon: "settings", run: () => void annotProperties(pv.ref.id, a) },
+      "-",
+      { label: "Kopieren", icon: "copy", hint: "Strg+C", run: () => copySelected() },
+      { label: "Duplizieren", icon: "files", hint: "Strg+D", run: () => duplicateSelected() },
+      "-",
+      { label: "In den Vordergrund", icon: "up", run: () => reorder(true) },
+      { label: "In den Hintergrund", icon: "down", run: () => reorder(false) },
+      "-",
+      { label: "Löschen", icon: "trash", hint: "Entf", danger: true, run: () => tools.deleteSelected() },
+    ], e.clientX, e.clientY);
+    return;
+  }
+  // 3. Seite
+  showMenu([
+    { label: "Einfügen", icon: "clipboard", hint: "Strg+V", disabled: ro || !clip.length, run: () => pasteAnnots(pv.ref.id) },
+    "-",
+    { label: "Textfeld hier", icon: "text", disabled: ro, run: () => tools.textAt(pv, pdf) },
+    { label: "Kommentar hier", icon: "note", disabled: ro, run: () => tools.noteAt(pv, pdf) },
+    { label: `Stempel „${tools.props.stamp.text}“ hier`, icon: "stamp", disabled: ro, run: () => tools.stampAt(pv, pdf) },
+    "-",
+    { label: "Seite rechts drehen", icon: "rotateRight", disabled: ro, run: () => rotatePages([pv.ref.id], 90) },
+    { label: "Seite links drehen", icon: "rotateLeft", disabled: ro, run: () => rotatePages([pv.ref.id], -90) },
+    { label: "Seite extrahieren …", icon: "extract", disabled: ro, run: () => void extractPages([pv.ref.id]) },
+    { label: "Seite löschen", icon: "trash", danger: true, disabled: ro || session.state.pages.length < 2, run: () => void deletePages([pv.ref.id]) },
+  ], e.clientX, e.clientY);
 }
 
 // ---------- Unterschrift / Bild ----------
@@ -1005,6 +1159,9 @@ window.addEventListener("keydown", (e) => {
   if (ctrl && k === "f") return e.preventDefault(), search.show();
   if (e.key === "F3") return e.preventDefault(), search.step(e.shiftKey ? -1 : 1);
   if (isTyping(e)) return;
+  if (ctrl && k === "c" && !window.getSelection()?.toString() && tools.selection) return e.preventDefault(), void copySelected();
+  if (ctrl && k === "v" && clip.length && !session.readOnly) return e.preventDefault(), pasteAnnots();
+  if (ctrl && k === "d" && tools.selection) return e.preventDefault(), duplicateSelected();
   if (ctrl && k === "z" && !e.shiftKey) return e.preventDefault(), session.undo();
   if (ctrl && (k === "y" || (k === "z" && e.shiftKey))) return e.preventDefault(), session.redo();
   if (ctrl && (k === "+" || k === "=")) return e.preventDefault(), zoomStep(1);

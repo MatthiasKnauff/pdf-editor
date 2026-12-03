@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { polygonArea, polygonPerimeter, scaleFromRatio, scaleFromCalibration, lengthLabel, areaLabel, hitTest, moveAnnot } from "../src/core/geometry";
+import { polygonArea, polygonPerimeter, scaleFromRatio, scaleFromCalibration, lengthLabel, areaLabel, hitTest, moveAnnot, hasRect } from "../src/core/geometry";
 import { History } from "../src/core/history";
 
 describe("Messen", () => {
@@ -42,5 +42,14 @@ describe("History", () => {
     h.undo();
     h.push(9);
     expect(h.canRedo).toBe(false);
+  });
+});
+
+describe("mehrzeilige Markierung", () => {
+  it("verschiebt alle Zeilen und hat keinen Größen-Griff", () => {
+    const a = { id: "h", type: "highlight" as const, rect: { x: 0, y: 0, w: 10, h: 20 }, quads: [{ x: 0, y: 10, w: 10, h: 10 }, { x: 0, y: 0, w: 5, h: 10 }], color: "#ff0" };
+    const m = moveAnnot(a, 3, 4) as typeof a;
+    expect(m.quads[1]).toEqual({ x: 3, y: 4, w: 5, h: 10 });
+    expect(hasRect(a)).toBe(false);
   });
 });

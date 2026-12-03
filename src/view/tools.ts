@@ -332,10 +332,48 @@ export class Tools {
     if (!loc) return;
     const a = this.selected();
     if (!a || this.selection?.pageId !== loc.pv.ref.id) return;
-    if (a.type === "text") this.openTextEditor(loc.pv, a.pos, a);
-    else if (a.type === "textedit") this.openTextEditEditor(loc.pv, a);
-    else if (a.type === "note") void this.editNote(loc.pv.ref.id, a);
-    else if (a.type === "stamp") void this.editStamp(loc.pv.ref.id, a);
+    this.editAnnot(loc.pv, a);
+  }
+
+  /** oberste Anmerkung unter einem Punkt */
+  annotAt(pv: PageView, p: Pt): Annot | null {
+    const tol = 5 / this.viewer.scale;
+    return [...this.session.annotsOf(pv.ref.id)].reverse().find((a) => hitTest(a, p, tol)) ?? null;
+  }
+
+  /** Inhalt bearbeiten (Doppelklick oder Kontextmenü); false = Art hat keinen Inhalt */
+  editAnnot(pv: PageView, a: Annot): boolean {
+    if (a.type === "text") this.openTextEditor(pv, a.pos, a);
+    else if (a.type === "textedit") this.openTextEditEditor(pv, a);
+    else if (a.type === "note") void this.editNote(pv.ref.id, a);
+    else if (a.type === "stamp") void this.editStamp(pv.ref.id, a);
+    else return false;
+    return true;
+  }
+
+  /** Textfeld an einer Stelle beginnen (Kontextmenü) */
+  textAt(pv: PageView, p: Pt) {
+    this.openTextEditor(pv, p);
+  }
+
+  noteAt(pv: PageView, p: Pt) {
+    void this.placeNote(pv, p);
+  }
+
+  stampAt(pv: PageView, p: Pt) {
+    const a = this.build("stamp", pv, p, p, [], true);
+    if (a) this.commitNew(pv.ref.id, { ...a, id: uid("a") });
+  }
+
+  /** Markieren/Unterstreichen/Durchstreichen aus einer Textauswahl */
+  markText(pageId: string, type: "highlight" | "underline" | "strike", quads: Rect[]) {
+    if (!quads.length) return;
+    const x0 = Math.min(...quads.map((q) => q.x));
+    const y0 = Math.min(...quads.map((q) => q.y));
+    const x1 = Math.max(...quads.map((q) => q.x + q.w));
+    const y1 = Math.max(...quads.map((q) => q.y + q.h));
+    const color = type === "highlight" ? this.props.highlight : type === "underline" ? "#1971c2" : "#c92a2a";
+    this.commitNew(pageId, { id: uid("a"), type, rect: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, quads: quads.length > 1 ? quads : undefined, color });
   }
 
   /** Tastatur aus main.ts */

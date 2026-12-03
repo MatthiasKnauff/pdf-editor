@@ -189,14 +189,18 @@ export function moveAnnot(a: Annot, dx: number, dy: number): Annot {
       return { ...a, pos: mv(a.pos, dx, dy) };
     case "ocr":
       return a;
+    case "highlight":
+    case "underline":
+    case "strike":
+      return { ...a, rect: mvr(a.rect, dx, dy), quads: a.quads?.map((q) => mvr(q, dx, dy)) };
     default:
       return { ...a, rect: mvr(a.rect, dx, dy) };
   }
 }
 
-/** Anmerkungen mit Rechteck lassen sich in der Größe ändern */
+/** Anmerkungen mit einfachem Rechteck lassen sich in der Größe ändern (nicht: zeilenweise Markierungen) */
 export function hasRect(a: Annot): a is Extract<Annot, { rect: Rect }> {
-  return "rect" in a;
+  return "rect" in a && !("quads" in a && a.quads?.length);
 }
 
 /** Hex-Farbe -> [r,g,b] im Bereich 0..1 */

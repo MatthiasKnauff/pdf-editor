@@ -256,3 +256,10 @@ input, select, textarea { font: inherit; color: inherit; }
 .keys td { padding: 4px 14px 4px 0; vertical-align: top; }
 kbd { background: #f3f3f3; border: 1px solid #d0d0d0; border-bottom-width: 2px; border-radius: 4px; padding: 1px 6px; font-family: inherit; font-size: 12px; white-space: nowrap; }
 .bs-card > .btn { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; }
+.ctx button { display: flex; align-items: center; gap: 10px; }
+.ctx button:disabled { opacity: .4; cursor: default; }
+.ctx button.danger { color: var(--danger); }
+.ctx button kbd { margin-left: auto; }
+.ctx-noicon { width: 16px; }
+.ctx-sep { height: 1px; background: var(--line-soft); margin: 4px 6px; }
+.props-dlg { display: flex; flex-direction: column; gap: 10px; min-width: 380px; } .props-dlg textarea { border: 1px solid #c8c8c8; border-radius: 5px; padding: 6px; }

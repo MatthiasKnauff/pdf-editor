@@ -68,8 +68,9 @@ import strike from "tabler-svg/strikethrough.svg?raw";
 import eye from "tabler-svg/eye.svg?raw";
 import eyeOff from "tabler-svg/eye-off.svg?raw";
 import chevronRight from "tabler-svg/chevron-right.svg?raw";
+import edit from "tabler-svg/edit.svg?raw";
 
-const ICONS = { arrowLeft, info, folderOpen, settings, help, about, lock, refresh, fileText, copy, clipboard, bookmark, messages, layers, paperclip, underline, strike, eye, eyeOff, chevronRight, open, save, saveAs, print, undo, redo, select, hand, zoomIn, zoomOut, fitWidth, fitPage, search, textEdit, text, note, highlight, ink, line, arrow, rect, ellipse, stamp, signature, image, scale, measure, area, compare, rotateLeft, rotateRight, trash, blank, insert, extract, split, ocr, forms, reset, close, up, down, check, upload, download, calibrate, files };
+const ICONS = { edit, arrowLeft, info, folderOpen, settings, help, about, lock, refresh, fileText, copy, clipboard, bookmark, messages, layers, paperclip, underline, strike, eye, eyeOff, chevronRight, open, save, saveAs, print, undo, redo, select, hand, zoomIn, zoomOut, fitWidth, fitPage, search, textEdit, text, note, highlight, ink, line, arrow, rect, ellipse, stamp, signature, image, scale, measure, area, compare, rotateLeft, rotateRight, trash, blank, insert, extract, split, ocr, forms, reset, close, up, down, check, upload, download, calibrate, files };
 export type IconName = keyof typeof ICONS;
 
 /** SVG-Symbol als Element */
