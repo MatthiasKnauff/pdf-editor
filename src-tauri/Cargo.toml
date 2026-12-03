@@ -20,6 +20,7 @@ serde_json = "1"
 percent-encoding = "2"
 pdfium-render = "0.9.6"
 tokio = { version = "1", features = ["sync"] }
+tauri-plugin-single-instance = "2"
 
 [profile.release]
 codegen-units = 1

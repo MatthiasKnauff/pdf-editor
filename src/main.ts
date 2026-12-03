@@ -1,11 +1,12 @@
 import "./styles.css";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { listen } from "@tauri-apps/api/event";
 import { Session } from "./core/session";
 import { exportPdf, ExportError } from "./core/exporter";
 import { PasswordRequired } from "./core/engine";
 import type { DocState, PageRef } from "./core/types";
 import { SCALE_PRESETS, scaleFromRatio, uid } from "./core/geometry";
-import { baseName, joinPath, pickFolder, pickPdf, pickPdfs, pickSavePath, readFile, startupFile, writeFile } from "./core/io";
+import { baseName, joinPath, pickFolder, pickPdfs, pickSavePath, readFile, startupFiles, writeFile } from "./core/io";
 import { Viewer } from "./view/viewer";
 import { Tools, TOOL_HINTS, isTyping, type ToolId } from "./view/tools";
 import { Thumbnails } from "./view/thumbnails";
@@ -19,7 +20,6 @@ import { runOcr } from "./features/ocr";
 import { comparePlans } from "./features/compare";
 import { printDocument } from "./features/print";
 
-const session = new Session();
 const appWindow = getCurrentWindow();
 const RECENT_KEY = "pdfeditor.recent";
 
@@ -30,33 +30,176 @@ const side = el("div", { class: "side" });
 const center = el("div", { class: "center" });
 const status = el("div", { class: "status" });
 const welcome = el("div", { class: "welcome" });
+const tabbar = el("div", { class: "doc-tabs", role: "tablist" });
 document.body.append(app);
+side.append(el("div", { class: "side-head" }, "Seiten"));
 
+/** ein geöffnetes Dokument (Register) mit eigener Ansicht, Werkzeugen, Suche und Miniaturen */
+interface Doc {
+  session: Session;
+  viewer: Viewer;
+  tools: Tools;
+  search: Search;
+  thumbs: Thumbnails;
+  host: HTMLElement;
+}
+
+const docs: Doc[] = [];
+// Kurzgriffe auf das aktive Register
+let cur: Doc;
+let session: Session;
+let viewer: Viewer;
+let tools: Tools;
 let search: Search;
-const viewer = new Viewer(session, center, {
-  overlay: (pageId) => ({
-    selected: tools?.selection?.pageId === pageId ? tools.selection.id : null,
-    draft: tools?.draft?.pageId === pageId ? tools.draft.annot : null,
-    hidden: tools?.draft?.pageId === pageId ? tools.hiddenId : null,
-    hits: search?.hitsOf(pageId) ?? [],
-    current: search?.current()?.pageId === pageId ? search.current()!.rect : null,
-  }),
-  wantsText: () => tools?.wantsText() ?? true,
-  onPageChange: (i) => {
-    thumbs.markCurrent(i);
-    updateStatus();
-  },
-  onZoom: () => updateStatus(),
-});
-const tools: Tools = new Tools(session, viewer, () => refreshUi());
-search = new Search(session, viewer, () => viewer.redrawAnnots());
-const thumbs = new Thumbnails(session, viewer, {
-  move: (ids, to) => movePages(ids, to),
-  dropFiles: (files, to) => void insertFiles(files, to),
-  contextMenu: (ids, x, y) => pageMenu(ids, x, y),
-});
-side.append(el("div", { class: "side-head" }, "Seiten"), thumbs.el);
-center.append(search.el);
+let thumbs: Thumbnails;
+
+function createDoc(): Doc {
+  const host = el("div", { class: "doc-host" });
+  center.append(host);
+  const s = new Session();
+  // Werkzeuge und Ansicht verweisen gegenseitig aufeinander: Objekt zuerst anlegen, dann füllen
+  const doc = { session: s, host } as unknown as Doc;
+  const v = new Viewer(s, host, {
+    overlay: (pageId) => ({
+      selected: doc.tools?.selection?.pageId === pageId ? doc.tools.selection.id : null,
+      draft: doc.tools?.draft?.pageId === pageId ? doc.tools.draft.annot : null,
+      hidden: doc.tools?.draft?.pageId === pageId ? doc.tools.hiddenId : null,
+      hits: doc.search?.hitsOf(pageId) ?? [],
+      current: doc.search?.current()?.pageId === pageId ? doc.search.current()!.rect : null,
+    }),
+    wantsText: () => doc.tools?.wantsText() ?? true,
+    onPageChange: (i) => {
+      doc.thumbs.markCurrent(i);
+      if (doc === cur) updateStatus();
+    },
+    onZoom: () => doc === cur && updateStatus(),
+  });
+  doc.viewer = v;
+  doc.tools = new Tools(s, v, () => doc === cur && refreshUi());
+  doc.search = new Search(s, v, () => v.redrawAnnots());
+  host.append(doc.search.el);
+  doc.thumbs = new Thumbnails(s, v, {
+    move: (ids, to) => movePages(ids, to),
+    dropFiles: (files, to) => void insertFiles(files, to),
+    contextMenu: (ids, x, y) => pageMenu(ids, x, y),
+  });
+  side.append(doc.thumbs.el);
+
+  let lastPages: PageRef[] = [];
+  let lastForm: DocState["form"] = {};
+  s.on((reason) => {
+    const { viewer: dv, thumbs: dt, tools: dtools, search: ds } = doc;
+    if (reason === "open") {
+      lastPages = s.state.pages;
+      lastForm = s.state.form;
+      dv.clear();
+      dv.rebuild();
+      dt.selected.clear();
+      dt.rebuild();
+      requestAnimationFrame(() => {
+        dv.fitWidth();
+        dv.goTo(0);
+      });
+    } else if (reason === "edited") {
+      dv.invalidateSource(s.lastEdited);
+      dt.rebuild();
+      if (ds.visible && ds.hits.length) void ds.run();
+    } else if (reason === "state") {
+      const st = s.state;
+      if (st.pages !== lastPages) {
+        lastPages = st.pages;
+        dv.rebuild();
+        dt.rebuild();
+      }
+      if (st.form !== lastForm) {
+        lastForm = st.form;
+        dv.refreshForms();
+      }
+      // Auswahl einer gelöschten Anmerkung aufheben
+      if (dtools.selection && !dtools.selected()) dtools.selection = null;
+      dv.redrawAnnots();
+      if (ds.visible && ds.hits.length) void ds.run();
+    }
+    renderTabs();
+    if (doc === cur) refreshUi();
+  });
+  docs.push(doc);
+  return doc;
+}
+
+function activate(doc: Doc) {
+  if (cur && cur !== doc) cur.tools.commitEditor();
+  cur = doc;
+  ({ session, viewer, tools, search, thumbs } = doc);
+  for (const d of docs) {
+    d.host.classList.toggle("hidden", d !== doc);
+    d.thumbs.el.classList.toggle("hidden", d !== doc);
+  }
+  viewer.schedule();
+  thumbs.markCurrent(viewer.currentIndex);
+  renderTabs();
+  refreshUi();
+}
+
+function renderTabs() {
+  tabbar.replaceChildren();
+  for (const d of docs) {
+    if (!d.session.isOpen && docs.length === 1) continue;
+    const name = d.session.isOpen ? d.session.name : "Neu";
+    const close = el("button", { class: "doc-tab-close", title: "Schließen (Strg+W)" }, icon("close", 14));
+    const t = el("div", { class: "doc-tab" + (d === cur ? " active" : ""), role: "tab", title: d.session.path ?? name }, el("span", { class: "dirty" }, d.session.dirty ? "•" : ""), el("span", { class: "doc-tab-name" }, name), close);
+    t.addEventListener("click", () => activate(d));
+    t.addEventListener("auxclick", (e) => e.button === 1 && void closeDoc(d));
+    close.addEventListener("click", (e) => {
+      e.stopPropagation();
+      void closeDoc(d);
+    });
+    tabbar.append(t);
+  }
+  if (tabbar.childElementCount) {
+    const plus = el("button", { class: "doc-tab-new", title: "PDF öffnen (Strg+O)" }, icon("open", 16));
+    plus.onclick = () => void openFile();
+    tabbar.append(plus);
+  }
+  tabbar.classList.toggle("hidden", !tabbar.childElementCount);
+}
+
+/** Register schließen (mit Rückfrage bei ungespeicherten Änderungen) */
+async function closeDoc(doc: Doc): Promise<boolean> {
+  activate(doc);
+  if (!(await confirmDiscard())) return false;
+  await doc.session.closeAll();
+  const i = docs.indexOf(doc);
+  if (docs.length === 1) {
+    // letztes Register: leer lassen (Startseite)
+    doc.viewer.clear();
+    doc.thumbs.rebuild();
+    doc.session.emit("open");
+    activate(doc);
+    renderWelcome();
+    return true;
+  }
+  docs.splice(i, 1);
+  doc.host.remove();
+  doc.thumbs.el.remove();
+  activate(docs[Math.min(i, docs.length - 1)]);
+  return true;
+}
+
+/** Register für eine neue Datei: leeres aktuelles Register wiederverwenden */
+function docForNewFile(): Doc {
+  if (cur && !cur.session.isOpen) return cur;
+  const d = createDoc();
+  activate(d);
+  return d;
+}
+
+// erstes Register sofort anlegen: Menüband und Eigenschaften lesen dessen Werkzeug-Einstellungen
+{
+  const first = createDoc();
+  cur = first;
+  ({ session, viewer, tools, search, thumbs } = first);
+}
 
 // ---------- Eigenschaften (Farbe, Strich, Schrift) ----------
 const COLORS = ["#e03131", "#1971c2", "#2b8a3e", "#f08c00", "#7048e8", "#000000"];
@@ -258,7 +401,7 @@ const tabs: RibbonTab[] = [
 ];
 const ribbon = new Ribbon(tabs);
 
-app.append(ribbon.el, main, status);
+app.append(ribbon.el, tabbar, main, status);
 main.append(side, center);
 center.append(welcome);
 
@@ -352,43 +495,6 @@ function setTool(t: ToolId) {
   if (["textedit", "text", "note", "highlight", "ink", "line", "arrow", "rect", "ellipse", "stamp", "signature", "image"].includes(t) && ribbon.active !== "comment") ribbon.show("comment");
 }
 
-let lastPages: PageRef[] = [];
-let lastForm: DocState["form"] = {};
-session.on((reason) => {
-  if (reason === "open") {
-    lastPages = session.state.pages;
-    lastForm = session.state.form;
-    viewer.clear();
-    viewer.rebuild();
-    thumbs.selected.clear();
-    thumbs.rebuild();
-    requestAnimationFrame(() => {
-      viewer.fitWidth();
-      viewer.goTo(0);
-    });
-  } else if (reason === "edited") {
-    viewer.invalidateSource(session.lastEdited);
-    thumbs.rebuild();
-    if (search.visible && search.hits.length) void search.run();
-  } else if (reason === "state") {
-    const st = session.state;
-    if (st.pages !== lastPages) {
-      lastPages = st.pages;
-      viewer.rebuild();
-      thumbs.rebuild();
-    }
-    if (st.form !== lastForm) {
-      lastForm = st.form;
-      viewer.refreshForms();
-    }
-    // Auswahl einer gelöschten Anmerkung aufheben
-    if (tools.selection && !tools.selected()) tools.selection = null;
-    viewer.redrawAnnots();
-    if (search.visible && search.hits.length) void search.run();
-  }
-  refreshUi();
-});
-
 // ---------- Öffnen / Speichern ----------
 function recent(): string[] {
   try {
@@ -444,7 +550,6 @@ async function loadBytes(bytes: Uint8Array, name: string, path: string | null) {
       search.hide();
       await session.load(bytes, name, path, password);
       if (path) addRecent(path);
-      if (password) toast("Geschütztes PDF: Ansehen geht, Speichern von Änderungen nicht.", "info", 5000);
       return;
     } catch (e) {
       if (e instanceof PasswordRequired) {
@@ -459,15 +564,36 @@ async function loadBytes(bytes: Uint8Array, name: string, path: string | null) {
   }
 }
 
+/** PDFs öffnen – jede Datei in einem eigenen Register */
 async function openFile(path?: string) {
-  if (!(await confirmDiscard())) return;
-  const p = path ?? (await pickPdf());
-  if (!p) return;
-  try {
-    const bytes = await readFile(p);
-    await loadBytes(bytes, baseName(p), p);
-  } catch (e) {
-    await alertBox("Öffnen fehlgeschlagen", String(e));
+  const paths = path ? [path] : await pickPdfs("PDF öffnen");
+  await openPaths(paths);
+}
+
+async function openPaths(paths: string[]) {
+  for (const p of paths) {
+    // schon offen? dann nur hinwechseln
+    const open = docs.find((d) => d.session.path === p);
+    if (open) {
+      activate(open);
+      continue;
+    }
+    try {
+      const bytes = await readFile(p);
+      const doc = docForNewFile();
+      await loadBytes(bytes, baseName(p), p);
+      if (!doc.session.isOpen && docs.length > 1) await closeDoc(doc);
+    } catch (e) {
+      await alertBox("Öffnen fehlgeschlagen", String(e));
+    }
+  }
+}
+
+async function openFiles(files: File[]) {
+  for (const f of files) {
+    const doc = docForNewFile();
+    await loadBytes(new Uint8Array(await f.arrayBuffer()), f.name, null);
+    if (!doc.session.isOpen && docs.length > 1) await closeDoc(doc);
   }
 }
 
@@ -744,6 +870,12 @@ window.addEventListener("keydown", (e) => {
   const ctrl = e.ctrlKey || e.metaKey;
   const k = e.key.toLowerCase();
   if (ctrl && k === "o") return e.preventDefault(), void openFile();
+  if (ctrl && (e.key === "Tab" || e.key === "PageDown" || e.key === "PageUp") && docs.length > 1) {
+    e.preventDefault();
+    const dir = e.key === "PageUp" || (e.key === "Tab" && e.shiftKey) ? -1 : 1;
+    return activate(docs[(docs.indexOf(cur) + dir + docs.length) % docs.length]);
+  }
+  if (ctrl && k === "w") return e.preventDefault(), void closeDoc(cur);
   if (!session.isOpen) return;
   if (ctrl && k === "s") return e.preventDefault(), void save(e.shiftKey);
   if (ctrl && k === "p") return e.preventDefault(), void doPrint();
@@ -782,32 +914,40 @@ center.addEventListener("drop", async (e) => {
     const v = await choiceBox("PDF abgelegt", files.length > 1 ? `${files.length} Dateien` : `„${files[0].name}“`, [
       { label: "Abbrechen", value: "" },
       { label: "Seiten anhängen", value: "append" },
-      { label: "Öffnen", value: "open", primary: true },
+      { label: files.length > 1 ? "In neuen Registern öffnen" : "In neuem Register öffnen", value: "open", primary: true },
     ], "");
     if (v === "append") return void insertFiles(files, session.state.pages.length);
-    if (v !== "open" || !(await confirmDiscard())) return;
+    if (v !== "open") return;
   }
-  const bytes = new Uint8Array(await files[0].arrayBuffer());
-  await loadBytes(bytes, files[0].name, null);
-  if (files.length > 1) await insertFiles(files.slice(1), session.state.pages.length);
+  await openFiles(files);
 });
 // Browser soll abgelegte Dateien nie selbst öffnen
 window.addEventListener("dragover", (e) => e.preventDefault());
 window.addEventListener("drop", (e) => e.preventDefault());
 
-// Schließen mit ungespeicherten Änderungen
+// Schließen mit ungespeicherten Änderungen (alle Register)
 void appWindow.onCloseRequested(async (e) => {
-  if (!session.dirty) return;
+  const dirty = docs.filter((d) => d.session.dirty);
+  if (!dirty.length) return;
   e.preventDefault();
-  if (await confirmDiscard()) {
-    await appWindow.destroy();
+  for (const d of dirty) {
+    activate(d);
+    if (!(await confirmDiscard())) return;
   }
+  await appWindow.destroy();
+});
+
+// Doppelklick auf PDF in Windows, während das Programm läuft: neues Register
+void listen<string[]>("open-files", (e) => {
+  void appWindow.unminimize().catch(() => undefined);
+  void appWindow.setFocus().catch(() => undefined);
+  void openPaths(e.payload);
 });
 
 // ---------- Start ----------
+activate(cur);
 renderWelcome();
-refreshUi();
 void (async () => {
-  const p = await startupFile().catch(() => null);
-  if (p) await openFile(p);
+  const paths = await startupFiles().catch(() => [] as string[]);
+  if (paths.length) await openPaths(paths);
 })();

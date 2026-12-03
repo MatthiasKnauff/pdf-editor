@@ -200,3 +200,17 @@ input, select, textarea { font: inherit; color: inherit; }
   #print-root img { display: block; width: 100%; height: auto; page-break-after: always; break-after: page; }
   #print-root img:last-child { page-break-after: auto; break-after: auto; }
 }
+
+/* Register für mehrere Dokumente */
+.doc-tabs { display: flex; align-items: flex-end; gap: 2px; padding: 5px 8px 0; background: #ececec; border-bottom: 1px solid var(--line); overflow-x: auto; flex-shrink: 0; }
+.doc-tab { display: flex; align-items: center; gap: 6px; max-width: 240px; padding: 6px 6px 6px 12px; background: #e0e0e0; border: 1px solid #d2d2d2; border-bottom: 0; border-radius: 7px 7px 0 0; cursor: pointer; user-select: none; white-space: nowrap; }
+.doc-tab:hover { background: #ebebeb; }
+.doc-tab.active { background: #fff; border-color: var(--line); position: relative; top: 1px; padding-bottom: 7px; }
+.doc-tab-name { overflow: hidden; text-overflow: ellipsis; }
+.doc-tab .dirty { color: var(--accent); font-weight: 700; width: 6px; }
+.doc-tab-close { border: 0; background: transparent; width: 20px; height: 20px; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: var(--muted); }
+.doc-tab-close:hover { background: #d8d8d8; color: var(--text); }
+.doc-tab-new { border: 0; background: transparent; width: 30px; height: 28px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; margin-bottom: 2px; }
+.doc-tab-new:hover { background: #dcdcdc; }
+.doc-host { flex: 1; display: flex; position: relative; min-width: 0; }
+.cmp-canvas { margin: 0 auto; }

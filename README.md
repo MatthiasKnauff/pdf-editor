@@ -4,6 +4,8 @@ PDF-Viewer und -Editor für Windows – mit Zusatzfunktionen für Architekten (M
 
 ## Funktionen
 
+**Register:** mehrere PDFs gleichzeitig offen, je eigener Zoom und eigenes Rückgängig; Doppelklick auf eine PDF öffnet sie als neues Register im laufenden Programm
+
 **Ansehen:** schnelle Darstellung mit PDFium (Engine aus Google Chrome), Kacheln für große Pläne, Zoom, Miniaturen, Suche, Text markieren/kopieren, Drucken
 
 **Kommentieren:** Text ändern, Textfeld, Kommentar, Textmarker, Freihand, Linie, Pfeil, Rechteck, Ellipse, Stempel, Unterschrift, Bild
@@ -22,6 +24,7 @@ PDF-Viewer und -Editor für Windows – mit Zusatzfunktionen für Architekten (M
 |---|---|
 | Strg+O / Strg+S / Strg+Umschalt+S | Öffnen / Speichern / Speichern unter |
 | Strg+P | Drucken |
+| Strg+Tab / Strg+W | Nächstes Register / Register schließen |
 | Strg+Z / Strg+Y | Rückgängig / Wiederholen |
 | Strg+F, F3 | Suchen, nächster Treffer |
 | Strg + Mausrad, Strg++ / Strg+− / Strg+0 | Zoom / ganze Seite |

@@ -15,8 +15,9 @@ export async function writeFile(path: string, data: Uint8Array): Promise<void> {
   await invoke("write_file", data, { headers: { path: encodeURIComponent(path) } });
 }
 
-export async function startupFile(): Promise<string | null> {
-  return invoke<string | null>("startup_file");
+/** PDFs, mit denen das Programm gestartet wurde („Öffnen mit“, Doppelklick, mehrere Dateien) */
+export async function startupFiles(): Promise<string[]> {
+  return invoke<string[]>("startup_files");
 }
 
 export async function pickPdf(title = "PDF öffnen"): Promise<string | null> {

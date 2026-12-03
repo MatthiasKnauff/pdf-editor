@@ -5,7 +5,7 @@ mod textedit;
 use engine::{DocInfo, EngineHandle, TextRun};
 use percent_encoding::percent_decode_str;
 use tauri::ipc::{InvokeBody, Request, Response};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 fn header(request: &Request<'_>, name: &str) -> Option<String> {
     request
@@ -50,10 +50,14 @@ async fn write_file(request: Request<'_>) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
-/// PDF, mit dem die App gestartet wurde („Öffnen mit“ / Doppelklick).
+fn pdf_args<I: IntoIterator<Item = String>>(args: I) -> Vec<String> {
+    args.into_iter().skip(1).filter(|a| a.to_lowercase().ends_with(".pdf")).collect()
+}
+
+/// PDFs, mit denen die App gestartet wurde („Öffnen mit“ / Doppelklick / mehrere Dateien).
 #[tauri::command]
-fn startup_file() -> Option<String> {
-    std::env::args().skip(1).find(|a| a.to_lowercase().ends_with(".pdf"))
+fn startup_files() -> Vec<String> {
+    pdf_args(std::env::args())
 }
 
 /// PDF in der Engine öffnen. Daten als roher Body, Passwort optional im Header.
@@ -127,6 +131,11 @@ async fn pdf_text(engine: tauri::State<'_, EngineHandle>, doc: u32, page: i32) -
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Nur ein Programmfenster: weitere PDFs öffnen sich als neues Register
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            let files = pdf_args(args);
+            let _ = app.emit("open-files", files);
+        }))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let mut dirs = Vec::new();
@@ -147,7 +156,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             read_file,
             write_file,
-            startup_file,
+            startup_files,
             pdf_open,
             pdf_close,
             pdf_render,
