@@ -159,3 +159,15 @@ fn kennwortschutz_setzen_und_oeffnen() {
     assert!(e.run_blocking(move |en| en.open(open, None)).is_ok());
     let _ = doc;
 }
+
+#[test]
+fn ausgeschaltete_ebenen_werden_nicht_gezeichnet() {
+    let e = engine();
+    let bytes = fixture("structure.pdf");
+    let d = e.run_blocking(move |en| en.open(bytes, None)).unwrap().doc;
+    let img = e.run_blocking(move |en| en.render(d, 2, 400, 300, 0, 0, 0, 400, 300, false)).unwrap();
+    let red = px(&img, 400, 100, 200);
+    let blue_area = px(&img, 400, 250, 200);
+    assert!(red[0] > 200 && red[1] < 50, "Ebene „Möblierung“ (an) sichtbar: {red:?}");
+    assert!(blue_area[0] > 200 && blue_area[2] > 200 && blue_area[1] > 200, "Ebene „Bemassung“ (aus) unsichtbar: {blue_area:?}");
+}

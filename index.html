@@ -6,6 +6,16 @@
     <title>PDF-Editor</title>
   </head>
   <body>
+    <script>
+      // Fehler der Oberfläche ins Fehlerprotokoll schreiben (auch Fehler beim Start)
+      (function () {
+        function send(msg) {
+          try { window.__TAURI_INTERNALS__.invoke("log_write", { message: String(msg).slice(0, 4000) }); } catch (e) {}
+        }
+        window.addEventListener("error", function (e) { send("Fehler: " + e.message + " @ " + e.filename + ":" + e.lineno + (e.error && e.error.stack ? "\n" + e.error.stack : "")); });
+        window.addEventListener("unhandledrejection", function (e) { var r = e.reason; send("Unbehandelt: " + (r && r.stack ? r.stack : r)); });
+      })();
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

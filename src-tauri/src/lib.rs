@@ -1,5 +1,6 @@
 mod engine;
 mod fonts;
+mod log;
 mod print;
 mod protect;
 mod textedit;
@@ -54,6 +55,18 @@ async fn write_file(request: Request<'_>) -> Result<(), String> {
 
 fn pdf_args<I: IntoIterator<Item = String>>(args: I) -> Vec<String> {
     args.into_iter().skip(1).filter(|a| a.to_lowercase().ends_with(".pdf")).collect()
+}
+
+/// Eintrag ins Fehlerprotokoll (Fehler der Oberfläche)
+#[tauri::command]
+fn log_write(message: String) {
+    log::write(&message);
+}
+
+/// Pfad der Protokolldatei
+#[tauri::command]
+fn log_path() -> Option<String> {
+    log::path().map(|p| p.to_string_lossy().to_string())
 }
 
 /// Windows-Benutzername (Vorgabe für den Namen bei Kommentaren)
@@ -222,7 +235,11 @@ pub fn run() {
             let _ = app.emit("open-files", files);
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
+            if let Ok(dir) = app.path().app_log_dir() {
+                log::init(dir);
+            }
             let mut dirs = Vec::new();
             if let Ok(d) = std::env::var("PDFIUM_DIR") {
                 dirs.push(d.into());
@@ -243,6 +260,8 @@ pub fn run() {
             write_file,
             startup_files,
             user_name,
+            log_write,
+            log_path,
             pdf_open,
             pdf_close,
             pdf_render,

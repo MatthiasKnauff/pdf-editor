@@ -10,8 +10,11 @@ import { initName, onSettings, settings } from "./core/settings";
 import { openBackstage, type BackstagePage } from "./features/backstage";
 import type { Annot, DocState, PageRef, Rect } from "./core/types";
 import { showMenu } from "./ui/menu";
-import { SCALE_PRESETS, moveAnnot, normRect, scaleFromRatio, uid } from "./core/geometry";
-import { baseName, joinPath, pickFolder, pickPdfs, pickSavePath, readFile, startupFiles, writeFile } from "./core/io";
+import { Sidebar } from "./view/sidebar";
+import { tempDir } from "@tauri-apps/api/path";
+import { openPath } from "@tauri-apps/plugin-opener";
+import { SCALE_PRESETS, annotBounds, moveAnnot, normRect, scaleFromRatio, uid } from "./core/geometry";
+import { baseName, joinPath, pickFolder, pickPdfs, pickSavePath, pickSavePathAny, readFile, startupFiles, writeFile } from "./core/io";
 import { Viewer } from "./view/viewer";
 import { Tools, TOOL_HINTS, isTyping, type ToolId } from "./view/tools";
 import { Thumbnails } from "./view/thumbnails";
@@ -37,7 +40,20 @@ const status = el("div", { class: "status" });
 const welcome = el("div", { class: "welcome" });
 const tabbar = el("div", { class: "doc-tabs", role: "tablist" });
 document.body.append(app);
-side.append(el("div", { class: "side-head" }, "Seiten"));
+const sidebar = new Sidebar({
+  session: () => session,
+  goToPage: (i) => viewer.goTo(i),
+  showAnnot: (pageId, a) => {
+    const i = session.state.pages.findIndex((p) => p.id === pageId);
+    const b = annotBounds(a);
+    viewer.goTo(i, b ? { x: b.x + b.w / 2, y: b.y + b.h / 2 } : undefined);
+    if (tools.tool !== "select") tools.setTool("select");
+    tools.select(pageId, a.id);
+  },
+  saveAttachment: (i) => void saveAttachment(i),
+  openAttachment: (i) => void openAttachment(i),
+});
+side.append(sidebar.el);
 
 /** ein geöffnetes Dokument (Register) mit eigener Ansicht, Werkzeugen, Suche und Miniaturen */
 interface Doc {
@@ -89,7 +105,7 @@ function createDoc(): Doc {
     dropFiles: (files, to) => void insertFiles(files, to),
     contextMenu: (ids, x, y) => pageMenu(ids, x, y),
   });
-  side.append(doc.thumbs.el);
+  sidebar.pagesHost.append(doc.thumbs.el);
 
   let lastPages: PageRef[] = [];
   let lastForm: DocState["form"] = {};
@@ -130,7 +146,11 @@ function createDoc(): Doc {
       if (ds.visible && ds.hits.length) void ds.run();
     }
     renderTabs();
-    if (doc === cur) refreshUi();
+    if (doc === cur) {
+      refreshUi();
+      // nur neu aufbauen, wenn sich der Inhalt der Seitenleiste ändern kann
+      if (reason === "open" || reason === "state" || reason === "layers") sidebar.refresh();
+    }
   });
   docs.push(doc);
   return doc;
@@ -148,6 +168,7 @@ function activate(doc: Doc) {
   thumbs.markCurrent(viewer.currentIndex);
   renderTabs();
   refreshUi();
+  sidebar.refresh();
 }
 
 function renderTabs() {
@@ -1117,6 +1138,28 @@ function onPageContextMenu(e: MouseEvent) {
     { label: "Seite extrahieren …", icon: "extract", disabled: ro, run: () => void extractPages([pv.ref.id]) },
     { label: "Seite löschen", icon: "trash", danger: true, disabled: ro || session.state.pages.length < 2, run: () => void deletePages([pv.ref.id]) },
   ], e.clientX, e.clientY);
+}
+
+// ---------- Anhänge ----------
+async function saveAttachment(i: number) {
+  const a = session.structure.attachments[i];
+  if (!a) return;
+  const path = await pickSavePathAny(a.name);
+  if (!path) return;
+  await writeFile(path, a.bytes);
+  toast(`„${a.name}“ gespeichert`);
+}
+
+async function openAttachment(i: number) {
+  const a = session.structure.attachments[i];
+  if (!a) return;
+  try {
+    const path = joinPath(await tempDir(), a.name.replace(/[\\/:*?"<>|]/g, "_"));
+    await writeFile(path, a.bytes);
+    await openPath(path);
+  } catch (e) {
+    toast("Anhang konnte nicht geöffnet werden: " + String(e), "error");
+  }
 }
 
 // ---------- Unterschrift / Bild ----------

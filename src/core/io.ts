@@ -45,6 +45,11 @@ export async function pickSavePath(defaultName: string, kind: "pdf" | "png" = "p
   return save({ title: "Speichern unter", defaultPath: defaultName, filters });
 }
 
+/** Speichern-Dialog ohne Dateityp-Filter (z. B. für Anhänge) */
+export async function pickSavePathAny(defaultName: string): Promise<string | null> {
+  return save({ title: "Speichern unter", defaultPath: defaultName });
+}
+
 export function baseName(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
 }

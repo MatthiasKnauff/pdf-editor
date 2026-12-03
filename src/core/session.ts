@@ -7,6 +7,7 @@ import { closePdf, editText, openPdf, pageText, renderTile, savePdf, unprotectPd
 import { uid } from "./geometry";
 import { readFormFields, type FormWidget } from "./forms";
 import { readAnnots } from "./annotations";
+import { applyLayerVisibility, readStructure, type Structure } from "./structure";
 
 export interface Source extends SourceFile {
   doc: number; // Engine-Dokument (Original)
@@ -19,7 +20,7 @@ export interface Source extends SourceFile {
 }
 
 type Listener = (reason: ChangeReason) => void;
-export type ChangeReason = "state" | "open" | "saved" | "selection" | "edited";
+export type ChangeReason = "state" | "open" | "saved" | "selection" | "edited" | "layers";
 
 export class Session {
   sources: Source[] = [];
@@ -35,6 +36,11 @@ export class Session {
   mayPrint = true;
   /** Eigenschaften aus der Datei (Titel, Autor, …) und technische Angaben */
   fileMeta: Record<string, string> = {};
+  /** Lesezeichen, Ebenen, Anhänge der Datei */
+  structure: Structure = { outline: [], layers: [], attachments: [] };
+  /** derzeit ausgeblendete Ebenen (Ansicht/Druck, nicht Teil der Datei) */
+  hiddenLayers = new Set<string>();
+  private defaultHidden = "";
   private history = new History<DocState>(emptyState());
   private savedState: DocState = this.history.state;
   private listeners = new Set<Listener>();
@@ -115,6 +121,9 @@ export class Session {
     this.mayPrint = eng.mayPrint;
     this.openPassword = password ?? "";
     this.fileMeta = await readMeta(p.readOnly ? null : p.base, bytes.length);
+    this.structure = p.readOnly ? { outline: [], layers: [], attachments: [] } : await readStructure(p.base);
+    this.hiddenLayers = new Set(this.structure.layers.filter((l) => !l.visible).map((l) => l.ref));
+    this.defaultHidden = layerKey(this.hiddenLayers);
     const pages: PageRef[] = eng.pages.map((_, i) => ({ id: uid("p"), src: 0, index: i, rot: 0 }));
     const annots: Record<string, Annot[]> = {};
     for (const [i, list] of p.annots) if (pages[i]) annots[pages[i].id] = list;
@@ -153,6 +162,9 @@ export class Session {
     this.readOnly = false;
     this.mayPrint = true;
     this.fileMeta = {};
+    this.structure = { outline: [], layers: [], attachments: [] };
+    this.hiddenLayers = new Set();
+    this.defaultHidden = "";
     this.history.reset(emptyState());
     this.savedState = this.history.state;
   }
@@ -179,6 +191,20 @@ export class Session {
       this.emit("state");
       this.scheduleEdits();
     }
+  }
+
+  // ---- Ebenen ----
+
+  /** Ebene ein-/ausblenden (Anzeige und Druck; die Datei behält ihre Voreinstellung) */
+  setLayerVisible(ref: string, visible: boolean) {
+    if (visible) this.hiddenLayers.delete(ref);
+    else this.hiddenLayers.add(ref);
+    this.emit("layers");
+    this.scheduleEdits();
+  }
+
+  private layersChanged() {
+    return layerKey(this.hiddenLayers) !== this.defaultHidden;
   }
 
   // ---- Textänderungen (echt im Seiteninhalt, über PDFium) ----
@@ -213,13 +239,20 @@ export class Session {
     for (let i = 0; i < this.sources.length; i++) {
       const s = this.sources[i];
       const edits = this.editsOf(i);
-      const key = JSON.stringify(edits);
+      const layers = i === 0 && this.layersChanged();
+      const key = JSON.stringify(edits) + (layers ? "|" + layerKey(this.hiddenLayers) : "");
       if (key === s.editKey) continue;
       let next = s.doc;
       if (edits.length) {
         const [doc, results] = await editText(s.doc, edits);
         next = doc;
         for (const r of results) this.editFonts.set(r.id, r);
+      }
+      if (layers) {
+        // Ebenen ausblenden: Standardansicht in einer Kopie setzen und diese anzeigen
+        const bytes = next === s.doc ? s.bytes : await savePdf(next);
+        if (next !== s.doc) void closePdf(next);
+        next = (await openPdf(await applyLayerVisibility(bytes, this.hiddenLayers))).doc;
       }
       const old = s.editDoc;
       s.editDoc = next;
@@ -232,11 +265,22 @@ export class Session {
     }
   }
 
-  /** Quelldateien für Speichern/Drucken: mit Textänderungen aus PDFium */
-  async exportSources(): Promise<SourceFile[]> {
+  /** Quelldateien für Speichern/Drucken: mit Textänderungen aus PDFium.
+   *  forPrint: ausgeblendete Ebenen auch im Druck ausblenden (beim Speichern bleibt die Datei-Voreinstellung) */
+  async exportSources(o: { forPrint?: boolean } = {}): Promise<SourceFile[]> {
     await this.editChain;
     return Promise.all(
-      this.sources.map(async (s) => (s.editDoc === s.doc ? { name: s.name, bytes: s.bytes } : { name: s.name, bytes: await savePdf(s.editDoc) })),
+      this.sources.map(async (s, i) => {
+        const edits = this.editsOf(i);
+        let bytes = s.bytes;
+        if (edits.length) {
+          const [doc] = await editText(s.doc, edits);
+          bytes = await savePdf(doc);
+          void closePdf(doc);
+        }
+        if (o.forPrint && i === 0 && this.layersChanged()) bytes = await applyLayerVisibility(bytes, this.hiddenLayers);
+        return { name: s.name, bytes };
+      }),
     );
   }
 
@@ -367,3 +411,5 @@ async function readMeta(bytes: Uint8Array | null, size: number): Promise<Record<
   }
   return out;
 }
+
+const layerKey = (s: Set<string>) => [...s].sort().join(",");

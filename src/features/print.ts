@@ -284,7 +284,7 @@ export async function printDocument(ctx: PrintContext) {
     // schreibgeschützte Dokumente unverändert drucken (nur für den Druck entschlüsselt, nichts wird gespeichert)
     const bytes = session.readOnly
       ? await unprotectPdf(session.sources[0].bytes, session.openPassword)
-      : await exportPdf(await session.exportSources(), session.state, { skipAnnots: !annots.checked });
+      : await exportPdf(await session.exportSources({ forPrint: true }), session.state, { skipAnnots: !annots.checked });
     prog.set(1, 2, `${list.length} Seite(n) werden an „${job.printer}“ gesendet …`);
     await invoke("print_run", bytes, { headers: { job: encodeURIComponent(JSON.stringify(job)) } });
     prog.close();

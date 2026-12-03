@@ -16,6 +16,35 @@
     "core:window:allow-close",
     "core:window:allow-set-focus",
     "core:window:allow-unminimize",
-    "core:event:default"
+    "core:event:default",
+    {
+      "identifier": "opener:allow-open-path",
+      "allow": [
+        {
+          "path": "$TEMP/**"
+        },
+        {
+          "path": "$APPLOCALDATA/**"
+        },
+        {
+          "path": "$APPDATA/**"
+        },
+        {
+          "path": "$APPLOG/**"
+        }
+      ]
+    },
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        {
+          "url": "ms-settings:*"
+        },
+        {
+          "url": "https://github.com/MatthiasKnauff/pdf-editor/*"
+        }
+      ]
+    },
+    "core:path:default"
   ]
 }
