@@ -1,5 +1,6 @@
 mod engine;
 mod fonts;
+mod print;
 mod textedit;
 
 use engine::{DocInfo, EngineHandle, TextRun};
@@ -123,6 +124,61 @@ async fn pdf_save(engine: tauri::State<'_, EngineHandle>, doc: u32) -> Result<Re
     engine.run(move |e| e.save(doc)).await.map(Response::new)
 }
 
+// ---- Drucken ----
+
+#[tauri::command]
+async fn print_printers() -> Result<Vec<print::Printer>, String> {
+    tauri::async_runtime::spawn_blocking(print::printers).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn print_info(printer: String) -> Result<print::PrinterInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || print::info(&printer)).await.map_err(|e| e.to_string())?
+}
+
+/// Eigenschaften-Dialog des Druckertreibers; true = geändert
+#[tauri::command]
+async fn print_properties(window: tauri::WebviewWindow, printer: String) -> Result<bool, String> {
+    #[cfg(windows)]
+    let parent = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(windows))]
+    let parent = {
+        let _ = &window;
+        0isize
+    };
+    tauri::async_runtime::spawn_blocking(move || print::properties(&printer, parent)).await.map_err(|e| e.to_string())?
+}
+
+/// fertiges PDF (mit Anmerkungen) drucken. PDF als roher Body, Auftrag als JSON im Header „job“
+#[tauri::command]
+async fn print_run(engine: tauri::State<'_, EngineHandle>, request: Request<'_>) -> Result<(), String> {
+    let bytes = raw_body(&request)?;
+    let job: print::PrintJob = serde_json::from_str(&header(&request, "job").ok_or("Druckauftrag fehlt")?).map_err(|e| e.to_string())?;
+    engine
+        .run(move |e| {
+            let info = e.open(bytes, None)?;
+            let sizes: Vec<print::PageSize> = job
+                .pages
+                .iter()
+                .map(|&i| {
+                    let p = &info.pages[i as usize];
+                    let (w, h) = (p.bbox[2] - p.bbox[0], p.bbox[3] - p.bbox[1]);
+                    if p.rotate % 180 != 0 { print::PageSize { w: h, h: w } } else { print::PageSize { w, h } }
+                })
+                .collect();
+            #[cfg(windows)]
+            let result = e.print(info.doc, &job, &sizes);
+            #[cfg(not(windows))]
+            let result: Result<(), String> = {
+                let _ = &sizes;
+                Err("Drucken ist nur unter Windows verfügbar".into())
+            };
+            e.close(info.doc);
+            result
+        })
+        .await
+}
+
 #[tauri::command]
 async fn pdf_text(engine: tauri::State<'_, EngineHandle>, doc: u32, page: i32) -> Result<Vec<TextRun>, String> {
     engine.run(move |e| e.text(doc, page)).await
@@ -162,7 +218,11 @@ pub fn run() {
             pdf_render,
             pdf_text,
             pdf_edit_text,
-            pdf_save
+            pdf_save,
+            print_printers,
+            print_info,
+            print_properties,
+            print_run
         ])
         .run(tauri::generate_context!())
         .expect("Fehler beim Starten des PDF-Editors");

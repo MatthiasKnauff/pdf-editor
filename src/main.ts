@@ -628,7 +628,7 @@ async function save(as = false): Promise<boolean> {
 async function doPrint() {
   if (!session.isOpen) return;
   tools.commitEditor();
-  await printDocument(session);
+  await printDocument({ session, currentIndex: viewer.currentIndex, selectedIds: thumbs.selection(), preview: (ref) => viewer.preview(ref) });
 }
 
 // ---------- Seiten ----------

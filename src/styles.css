@@ -190,17 +190,21 @@ input, select, textarea { font: inherit; color: inherit; }
 .cmp-legend .sw { width: 14px; height: 14px; border-radius: 3px; display: inline-block; margin-left: 10px; }
 .sw.red { background: #ff0000; } .sw.blue { background: #0000ff; } .sw.dark { background: #333; }
 
-/* Drucken */
-#print-root { display: none; }
-@media print {
-  @page { margin: 0; }
-  body > *:not(#print-root) { display: none !important; }
-  html, body { height: auto; overflow: visible; background: #fff; }
-  #print-root { display: block; }
-  #print-root img { display: block; width: 100%; height: auto; page-break-after: always; break-after: page; }
-  #print-root img:last-child { page-break-after: auto; break-after: auto; }
-}
-
+/* Druckdialog */
+.print-dlg { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 18px; }
+.print-left { display: flex; flex-direction: column; gap: 10px; }
+.prow { display: grid; grid-template-columns: 70px minmax(0, 1fr); align-items: start; gap: 8px; }
+.plabel { color: var(--muted); padding-top: 5px; }
+.pctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pctl select { height: 28px; border: 1px solid #c8c8c8; border-radius: 5px; padding: 0 6px; background: #fff; min-width: 0; flex: 1; }
+.pctl input.num { width: 70px; height: 28px; border: 1px solid #c8c8c8; border-radius: 5px; padding: 0 6px; }
+.opts { display: flex; flex-direction: column; gap: 5px; padding-top: 4px; }
+.opt { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+.opt input.range { margin-left: 4px; height: 26px; border: 1px solid #c8c8c8; border-radius: 5px; padding: 0 6px; width: 140px; }
+.print-error { color: var(--danger); min-height: 18px; }
+.print-right { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.print-preview { width: 360px; height: 360px; border-radius: 8px; }
+.print-info { font-size: 12px; text-align: center; }
 /* Register für mehrere Dokumente */
 .doc-tabs { display: flex; align-items: flex-end; gap: 2px; padding: 5px 8px 0; background: #ececec; border-bottom: 1px solid var(--line); overflow-x: auto; flex-shrink: 0; }
 .doc-tab { display: flex; align-items: center; gap: 6px; max-width: 240px; padding: 6px 6px 6px 12px; background: #e0e0e0; border: 1px solid #d2d2d2; border-bottom: 0; border-radius: 7px 7px 0 0; cursor: pointer; user-select: none; white-space: nowrap; }

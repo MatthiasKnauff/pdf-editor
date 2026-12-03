@@ -27,3 +27,8 @@ codegen-units = 1
 lto = true
 opt-level = "s"
 strip = true
+
+# Drucken unter Windows: PDFium zeichnet direkt auf den Drucker
+[target.'cfg(windows)'.dependencies]
+pdfium-render = { version = "0.9.6", features = ["pdfium_use_win32"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Printing", "Win32_Storage_Xps"] }
