@@ -8,6 +8,7 @@ import { FONT_CSS } from "./annotRender";
 import { runFamily } from "./textLayer";
 import { confirmBox, promptBox, toast } from "../ui/dialog";
 import type { TextRun } from "../core/engine";
+import { settings } from "../core/settings";
 
 export type ToolId =
   | "select" | "hand" | "textedit" | "text" | "note" | "highlight" | "ink" | "line" | "arrow"
@@ -401,6 +402,8 @@ export class Tools {
   private commitNew(pageId: string, a: Annot) {
     this.draft = null;
     this.hiddenId = null;
+    const name = settings().name;
+    a = { ...a, created: new Date().toISOString(), ...(name ? { author: name } : {}) };
     this.session.addAnnot(pageId, a);
     if (["stamp", "signature", "image", "text", "note"].includes(this.tool)) {
       this.tool = "select";
@@ -438,7 +441,7 @@ export class Tools {
         return { id, type: "measure", a, b, color: tool === "calibrate" ? "#1971c2" : p.color };
       case "stamp": {
         const rect = click ? this.screenRect(pv, a, 150, 46) : normRect(a, b);
-        const sub = p.stamp.sub || new Date().toLocaleDateString("de-DE");
+        const sub = p.stamp.sub || (settings().stampDate ? new Date().toLocaleDateString("de-DE") : "");
         return { id, type: "stamp", rect, text: p.stamp.text, sub, color: p.stamp.color, angle };
       }
       case "signature":

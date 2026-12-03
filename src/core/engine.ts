@@ -12,6 +12,9 @@ export interface EnginePage {
 export interface EngineDoc {
   doc: number;
   pages: EnginePage[];
+  encrypted: boolean;
+  mayModify: boolean;
+  mayPrint: boolean;
 }
 
 export interface TextRun {
@@ -93,4 +96,22 @@ export async function editText(doc: number, edits: TextEditReq[]): Promise<[numb
 /** Dokument mit allen Textänderungen als PDF-Bytes */
 export async function savePdf(doc: number): Promise<Uint8Array> {
   return new Uint8Array(await invoke<ArrayBuffer>("pdf_save", { doc }));
+}
+
+/** Kennwortschutz entfernen (Dokument wurde mit diesem Kennwort geöffnet) */
+export async function unprotectPdf(bytes: Uint8Array, password: string): Promise<Uint8Array> {
+  return new Uint8Array(await invoke<ArrayBuffer>("pdf_unprotect", bytes, { headers: { password: encodeURIComponent(password) } }));
+}
+
+export interface Protection {
+  user: string;
+  owner: string;
+  print: boolean;
+  copy: boolean;
+  edit: boolean;
+}
+
+/** PDF mit Kennwort schützen (AES-256) */
+export async function protectPdf(bytes: Uint8Array, p: Protection): Promise<Uint8Array> {
+  return new Uint8Array(await invoke<ArrayBuffer>("pdf_protect", bytes, { headers: { protection: encodeURIComponent(JSON.stringify(p)) } }));
 }

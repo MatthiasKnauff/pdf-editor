@@ -46,10 +46,19 @@ export function scaleFromCalibration(lengthPt: number, meters: number): PageScal
   return { metersPerPoint: mpp, label: `kalibriert (≈ 1:${Math.round(ratio)})` };
 }
 
+export type MeasureUnit = "m" | "cm" | "mm";
+let unit: MeasureUnit = "m";
+/** Einheit für Messbeschriftungen (aus den Einstellungen) */
+export function setMeasureUnit(u: MeasureUnit) {
+  unit = u;
+}
+const UNIT = { m: { f: 1, d: 2 }, cm: { f: 100, d: 1 }, mm: { f: 1000, d: 0 } };
+
 export function lengthLabel(a: Pt, b: Pt, scale?: PageScale): string {
   const d = dist(a, b);
   if (!scale) return `${fmt(d * 25.4 / 72, 1)} mm (Papier)`;
-  return `${fmt(d * scale.metersPerPoint)} m`;
+  const u = UNIT[unit];
+  return `${fmt(d * scale.metersPerPoint * u.f, u.d)} ${unit}`;
 }
 
 export function areaLabel(pts: Pt[], scale?: PageScale): string {
@@ -60,7 +69,9 @@ export function areaLabel(pts: Pt[], scale?: PageScale): string {
     return `${fmt(a * mm * mm / 100, 1)} cm² (Papier)`;
   }
   const m = scale.metersPerPoint;
-  return `${fmt(a * m * m)} m²  ·  U = ${fmt(u * m)} m`;
+  // Flächen immer in m² (übliche Angabe), Umfang in der gewählten Einheit
+  const lu = UNIT[unit];
+  return `${fmt(a * m * m)} m²  ·  U = ${fmt(u * m * lu.f, lu.d)} ${unit}`;
 }
 
 export function normRect(a: Pt, b: Pt): Rect {
@@ -88,6 +99,8 @@ export function annotBounds(a: Annot): Rect | null {
     case "rect":
     case "ellipse":
     case "highlight":
+    case "underline":
+    case "strike":
     case "image":
     case "stamp":
     case "textedit":

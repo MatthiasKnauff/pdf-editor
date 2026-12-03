@@ -20,6 +20,11 @@ export interface PageRef {
 
 interface AnnotBase {
   id: string;
+  /** Verfasser (Name aus den Einstellungen oder aus dem PDF) */
+  author?: string;
+  /** Erstellt/zuletzt geändert (ISO-Datum) */
+  created?: string;
+  modified?: string;
 }
 
 export type FontFamily = "sans" | "serif" | "mono";
@@ -29,7 +34,13 @@ export type Annot = AnnotBase &
     | { type: "ink"; points: Pt[]; color: RGB; width: number }
     | { type: "line" | "arrow"; a: Pt; b: Pt; color: RGB; width: number }
     | { type: "rect" | "ellipse"; rect: Rect; color: RGB; width: number; fill?: RGB }
-    | { type: "highlight"; rect: Rect; color: RGB }
+    | {
+        /** Textmarker, Unterstreichen, Durchstreichen; quads = einzelne Zeilen (sonst rect) */
+        type: "highlight" | "underline" | "strike";
+        rect: Rect;
+        quads?: Rect[];
+        color: RGB;
+      }
     | {
         type: "text";
         pos: Pt; // Grundlinie der ersten Zeile, links
@@ -83,6 +94,15 @@ export interface DocState {
   annots: Record<string, Annot[]>; // je Seiten-ID
   scales: Record<string, PageScale>; // je Seiten-ID
   form: Record<string, FormValue>; // Feldname -> Wert (nur geänderte Felder)
+  /** Dokumenteigenschaften (Titel, Autor, …), nur wenn geändert */
+  meta?: DocMeta;
+}
+
+export interface DocMeta {
+  title?: string;
+  author?: string;
+  subject?: string;
+  keywords?: string;
 }
 
 export interface SourceFile {

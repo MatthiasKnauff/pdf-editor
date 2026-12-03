@@ -21,6 +21,8 @@ percent-encoding = "2"
 pdfium-render = "0.9.6"
 tokio = { version = "1", features = ["sync"] }
 tauri-plugin-single-instance = "2"
+lopdf = { version = "0.47", default-features = false }
+getrandom = "0.3"
 
 [profile.release]
 codegen-units = 1

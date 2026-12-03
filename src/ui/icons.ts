@@ -48,7 +48,28 @@ import download from "tabler-svg/download.svg?raw";
 import calibrate from "tabler-svg/ruler.svg?raw";
 import files from "tabler-svg/files.svg?raw";
 
-const ICONS = { open, save, saveAs, print, undo, redo, select, hand, zoomIn, zoomOut, fitWidth, fitPage, search, textEdit, text, note, highlight, ink, line, arrow, rect, ellipse, stamp, signature, image, scale, measure, area, compare, rotateLeft, rotateRight, trash, blank, insert, extract, split, ocr, forms, reset, close, up, down, check, upload, download, calibrate, files };
+import arrowLeft from "tabler-svg/arrow-left.svg?raw";
+import info from "tabler-svg/file-info.svg?raw";
+import folderOpen from "tabler-svg/folder-open.svg?raw";
+import settings from "tabler-svg/settings.svg?raw";
+import help from "tabler-svg/help-circle.svg?raw";
+import about from "tabler-svg/info-circle.svg?raw";
+import lock from "tabler-svg/lock.svg?raw";
+import refresh from "tabler-svg/refresh.svg?raw";
+import fileText from "tabler-svg/file-text.svg?raw";
+import copy from "tabler-svg/copy.svg?raw";
+import clipboard from "tabler-svg/clipboard.svg?raw";
+import bookmark from "tabler-svg/bookmark.svg?raw";
+import messages from "tabler-svg/messages.svg?raw";
+import layers from "tabler-svg/stack-2.svg?raw";
+import paperclip from "tabler-svg/paperclip.svg?raw";
+import underline from "tabler-svg/underline.svg?raw";
+import strike from "tabler-svg/strikethrough.svg?raw";
+import eye from "tabler-svg/eye.svg?raw";
+import eyeOff from "tabler-svg/eye-off.svg?raw";
+import chevronRight from "tabler-svg/chevron-right.svg?raw";
+
+const ICONS = { arrowLeft, info, folderOpen, settings, help, about, lock, refresh, fileText, copy, clipboard, bookmark, messages, layers, paperclip, underline, strike, eye, eyeOff, chevronRight, open, save, saveAs, print, undo, redo, select, hand, zoomIn, zoomOut, fitWidth, fitPage, search, textEdit, text, note, highlight, ink, line, arrow, rect, ellipse, stamp, signature, image, scale, measure, area, compare, rotateLeft, rotateRight, trash, blank, insert, extract, split, ocr, forms, reset, close, up, down, check, upload, download, calibrate, files };
 export type IconName = keyof typeof ICONS;
 
 /** SVG-Symbol als Element */

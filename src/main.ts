@@ -1,10 +1,14 @@
 import "./styles.css";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
+import { invoke } from "@tauri-apps/api/core";
 import { Session } from "./core/session";
 import { exportPdf, ExportError } from "./core/exporter";
-import { PasswordRequired } from "./core/engine";
-import type { DocState, PageRef } from "./core/types";
+import { PasswordRequired, closePdf, openPdf, protectPdf, renderTile } from "./core/engine";
+import { PageViewport } from "./core/viewport";
+import { initName, onSettings, settings } from "./core/settings";
+import { openBackstage, type BackstagePage } from "./features/backstage";
+import type { Annot, DocState, PageRef } from "./core/types";
 import { SCALE_PRESETS, scaleFromRatio, uid } from "./core/geometry";
 import { baseName, joinPath, pickFolder, pickPdfs, pickSavePath, readFile, startupFiles, writeFile } from "./core/io";
 import { Viewer } from "./view/viewer";
@@ -97,7 +101,10 @@ function createDoc(): Doc {
       dt.selected.clear();
       dt.rebuild();
       requestAnimationFrame(() => {
-        dv.fitWidth();
+        const z = settings().zoom;
+        if (z === "page") dv.fitPage();
+        else if (z === "100") dv.setZoom(96 / 72);
+        else dv.fitWidth();
         dv.goTo(0);
       });
     } else if (reason === "edited") {
@@ -261,19 +268,33 @@ const fontBox = selectBox("Schrift", [["sans", "Helvetica/Arial"], ["serif", "Ti
   tools.applyProps("font");
 });
 
-const STAMPS = ["GEPRÜFT", "FREIGEGEBEN", "ENTWURF", "ZUR KENNTNIS", "ABGELEHNT", "KOPIE", "ERLEDIGT", "VORABZUG"];
-const STAMP_COLORS: Record<string, string> = { "GEPRÜFT": "#2b8a3e", FREIGEGEBEN: "#2b8a3e", ERLEDIGT: "#2b8a3e", ABGELEHNT: "#c92a2a", ENTWURF: "#1971c2", VORABZUG: "#1971c2", KOPIE: "#495057", "ZUR KENNTNIS": "#e67700" };
-const stampBox = selectBox("Stempel", [...STAMPS.map((s) => [s, s] as [string, string]), ["*", "Eigener Text …"]], () => (STAMPS.includes(tools.props.stamp.text) ? tools.props.stamp.text : "*"), async (v) => {
+const STAMPS: [string, string][] = [
+  ["GEPRÜFT", "#2b8a3e"], ["FREIGEGEBEN", "#2b8a3e"], ["ERLEDIGT", "#2b8a3e"], ["ENTWURF", "#1971c2"], ["VORABZUG", "#1971c2"],
+  ["ZUR KENNTNIS", "#e67700"], ["ABGELEHNT", "#c92a2a"], ["KOPIE", "#495057"],
+];
+const allStamps = () => [...STAMPS, ...settings().stamps.map((x) => [x.text, x.color] as [string, string])];
+const stampSel = el("select", { title: "Stempel" }) as HTMLSelectElement;
+function fillStamps() {
+  stampSel.replaceChildren();
+  for (const [t] of allStamps()) stampSel.append(el("option", { value: t }, t));
+  stampSel.append(el("option", { value: "*" }, "Eigener Text …"));
+  stampSel.value = allStamps().some(([t]) => t === tools.props.stamp.text) ? tools.props.stamp.text : "*";
+}
+fillStamps();
+onSettings(() => fillStamps());
+stampSel.onchange = async () => {
+  const v = stampSel.value;
   if (v === "*") {
-    const t = await promptBox("Eigener Stempel", "Stempeltext", tools.props.stamp.text);
-    if (!t) return;
+    const t = await promptBox("Eigener Stempel", "Stempeltext (für dauerhafte eigene Stempel: Datei → Einstellungen)", tools.props.stamp.text);
+    if (!t) return fillStamps();
     tools.props.stamp = { text: t.toUpperCase(), sub: "", color: "#c92a2a" };
   } else {
-    tools.props.stamp = { text: v, sub: "", color: STAMP_COLORS[v] ?? "#c92a2a" };
+    tools.props.stamp = { text: v, sub: "", color: allStamps().find(([t]) => t === v)?.[1] ?? "#c92a2a" };
   }
   tools.saveProps();
   setTool("stamp");
-});
+};
+const stampBox = el("label", { class: "mini" }, el("span", {}, "Stempel"), stampSel);
 
 const scaleSel = el("select", { title: "Maßstab der aktuellen Seite" }) as HTMLSelectElement;
 scaleSel.append(el("option", { value: "" }, "ohne"));
@@ -399,7 +420,7 @@ const tabs: RibbonTab[] = [
     ],
   },
 ];
-const ribbon = new Ribbon(tabs);
+const ribbon = new Ribbon(tabs, () => showBackstage());
 
 app.append(ribbon.el, tabbar, main, status);
 main.append(side, center);
@@ -491,6 +512,10 @@ function updateTitle() {
 
 function setTool(t: ToolId) {
   if (!session.isOpen) return;
+  if (session.readOnly && !["select", "hand"].includes(t)) {
+    toast("Dieses PDF ist vom Ersteller gegen Änderungen geschützt.", "info");
+    return;
+  }
   tools.setTool(t);
   if (["textedit", "text", "note", "highlight", "ink", "line", "arrow", "rect", "ellipse", "stamp", "signature", "image"].includes(t) && ribbon.active !== "comment") ribbon.show("comment");
 }
@@ -597,6 +622,14 @@ async function openFiles(files: File[]) {
   }
 }
 
+/** fertiges PDF erzeugen – eine Stelle für Speichern, Extrahieren, Teilen, Exportieren */
+async function buildPdf(state: DocState = session.state, opts: { flatten?: boolean } = {}): Promise<Uint8Array> {
+  if (session.readOnly) throw new ExportError("Dieses PDF ist vom Ersteller gegen Änderungen geschützt. Ansehen und Drucken sind möglich, Speichern nicht.");
+  let bytes = await exportPdf(await session.exportSources(), state, { author: settings().name || undefined, flatten: opts.flatten });
+  if (session.protection) bytes = await protectPdf(bytes, session.protection);
+  return bytes;
+}
+
 /** true = gespeichert */
 async function save(as = false): Promise<boolean> {
   if (!session.isOpen) return false;
@@ -610,7 +643,7 @@ async function save(as = false): Promise<boolean> {
   const prog = progress("Speichern", false);
   prog.set(0, 1, "PDF wird erstellt …");
   try {
-    const bytes = await exportPdf(await session.exportSources(), session.state);
+    const bytes = await buildPdf();
     prog.set(1, 2, "Datei wird geschrieben …");
     await writeFile(path, bytes);
     session.markSaved(path, baseName(path));
@@ -623,6 +656,88 @@ async function save(as = false): Promise<boolean> {
     await alertBox("Speichern fehlgeschlagen", e instanceof ExportError ? e.message : String(e).replace(/^Error: /, ""));
     return false;
   }
+}
+
+async function exportFlat() {
+  if (!session.isOpen) return;
+  const base = session.name.replace(/\.pdf$/i, "");
+  const path = await pickSavePath(`${base} (eingebrannt).pdf`);
+  if (!path) return;
+  const prog = progress("Exportieren", false);
+  try {
+    prog.set(0, 1, "PDF wird erstellt …");
+    await writeFile(path, await buildPdf(session.state, { flatten: true }));
+    prog.close();
+    toast("PDF mit eingebrannten Anmerkungen gespeichert");
+  } catch (e) {
+    prog.close();
+    await alertBox("Exportieren fehlgeschlagen", e instanceof ExportError ? e.message : String(e));
+  }
+}
+
+async function exportImages() {
+  if (!session.isOpen) return;
+  const dpiSel = el("select", {}) as HTMLSelectElement;
+  for (const d of [72, 150, 200, 300]) dpiSel.append(el("option", { value: String(d) }, `${d} dpi${d === 150 ? " (Bildschirm/E-Mail)" : d === 300 ? " (Druck)" : ""}`));
+  dpiSel.value = "150";
+  const ok = await modal({
+    title: "Seiten als Bilder",
+    body: el("div", {}, el("label", { class: "field" }, el("span", {}, "Auflösung"), dpiSel), el("p", { class: "muted" }, "Jede Seite wird als PNG-Datei mit allen Anmerkungen in einen Ordner gespeichert.")),
+    buttons: [{ label: "Abbrechen", value: false }, { label: "Ordner wählen …", value: true, primary: true }],
+    cancelValue: false,
+  });
+  if (!ok) return;
+  const dir = await pickFolder("Zielordner für die Bilder");
+  if (!dir) return;
+  const dpi = Number(dpiSel.value);
+  const prog = progress("Seiten als Bilder");
+  let doc = -1;
+  try {
+    // fertiges PDF (mit Anmerkungen) in PDFium öffnen und Seite für Seite zeichnen
+    const bytes = await exportPdf(await session.exportSources(), session.state, { flatten: true });
+    const eng = await openPdf(bytes);
+    doc = eng.doc;
+    const base = session.name.replace(/\.pdf$/i, "");
+    for (let i = 0; i < eng.pages.length; i++) {
+      if (prog.cancelled) break;
+      prog.set(i, eng.pages.length, `Seite ${i + 1} von ${eng.pages.length} …`);
+      const p = eng.pages[i];
+      const vp = new PageViewport(p.bbox, p.rotate, dpi / 72);
+      const W = Math.round(vp.width);
+      const H = Math.round(vp.height);
+      const c = document.createElement("canvas");
+      c.width = W;
+      c.height = H;
+      const ctx = c.getContext("2d")!;
+      for (let y = 0; y < H; y += 2048)
+        for (let x = 0; x < W; x += 2048) ctx.putImageData(await renderTile(doc, i, W, H, 0, x, y, Math.min(2048, W - x), Math.min(2048, H - y)), x, y);
+      const blob: Blob = await new Promise((r) => c.toBlob((b) => r(b!), "image/png"));
+      await writeFile(joinPath(dir, `${base} S. ${String(i + 1).padStart(String(eng.pages.length).length, "0")}.png`), new Uint8Array(await blob.arrayBuffer()));
+    }
+    prog.close();
+    toast("Bilder gespeichert");
+  } catch (e) {
+    prog.close();
+    await alertBox("Exportieren fehlgeschlagen", String(e));
+  } finally {
+    if (doc >= 0) void closePdf(doc);
+  }
+}
+
+function showBackstage(page?: BackstagePage) {
+  tools.commitEditor();
+  openBackstage(session, {
+    open: (p) => void openFile(p),
+    save: () => void save(),
+    saveAs: () => void save(true),
+    exportFlat: () => void exportFlat(),
+    exportImages: () => void exportImages(),
+    print: () => void doPrint(),
+    close: () => void closeDoc(cur),
+    recent,
+    checkUpdates: () => void checkForUpdates(true),
+    openLog: () => void openLogFile(),
+  }, page);
 }
 
 async function doPrint() {
@@ -677,7 +792,7 @@ function insertBlank() {
   viewer.goTo(at);
 }
 
-async function addSourceWithPassword(bytes: Uint8Array, name: string): Promise<number | null> {
+async function addSourceWithPassword(bytes: Uint8Array, name: string): Promise<{ src: number; annots: Map<number, Annot[]> } | null> {
   let password: string | undefined;
   for (;;) {
     try {
@@ -697,13 +812,21 @@ async function addSourceWithPassword(bytes: Uint8Array, name: string): Promise<n
 
 async function insertSources(list: { bytes: Uint8Array; name: string }[], at: number) {
   const refs: PageRef[] = [];
+  const annots: Record<string, Annot[]> = {};
   for (const f of list) {
-    const src = await addSourceWithPassword(f.bytes, f.name);
-    if (src === null) continue;
-    session.sources[src].pages.forEach((_, i) => refs.push({ id: uid("p"), src, index: i, rot: 0 }));
+    const added = await addSourceWithPassword(f.bytes, f.name);
+    if (added === null) continue;
+    const { src } = added;
+    session.sources[src].pages.forEach((_, i) => {
+      const ref = { id: uid("p"), src, index: i, rot: 0 };
+      refs.push(ref);
+      const a = added.annots.get(i);
+      // Anmerkungen der eingefügten Datei mit neuen IDs übernehmen
+      if (a?.length) annots[ref.id] = a.map((x) => ({ ...x, id: uid("a") }));
+    });
   }
   if (!refs.length) return;
-  session.update((s) => ({ ...s, pages: [...s.pages.slice(0, at), ...refs, ...s.pages.slice(at)] }));
+  session.update((s) => ({ ...s, pages: [...s.pages.slice(0, at), ...refs, ...s.pages.slice(at)], annots: { ...s.annots, ...annots } }));
   toast(`${refs.length} Seite(n) eingefügt`);
 }
 
@@ -737,7 +860,7 @@ async function extractPages(ids: string[]) {
   const path = await pickSavePath(`${base} S. ${compactRange(nums)}.pdf`);
   if (!path) return;
   try {
-    await writeFile(path, await exportPdf(await session.exportSources(), subsetState(ids)));
+    await writeFile(path, await buildPdf(subsetState(ids)));
     toast(`${ids.length} Seite(n) gespeichert`);
   } catch (e) {
     await alertBox("Extrahieren fehlgeschlagen", e instanceof ExportError ? e.message : String(e));
@@ -776,7 +899,6 @@ async function splitDocument() {
   const base = session.name.replace(/\.pdf$/i, "");
   const prog = progress("Teilen");
   try {
-    const sources = await session.exportSources();
     const parts = Math.ceil(pages.length / n);
     for (let i = 0; i < parts; i++) {
       if (prog.cancelled) break;
@@ -785,7 +907,7 @@ async function splitDocument() {
       const from = i * n + 1;
       const to = Math.min(pages.length, i * n + n);
       const name = `${base} Teil ${i + 1} (S. ${from === to ? from : `${from}-${to}`}).pdf`;
-      await writeFile(joinPath(dir, name), await exportPdf(sources, subsetState(ids)));
+      await writeFile(joinPath(dir, name), await buildPdf(subsetState(ids)));
     }
     prog.close();
     toast(`${parts} Dateien gespeichert`);
@@ -869,6 +991,7 @@ async function startImage() {
 window.addEventListener("keydown", (e) => {
   const ctrl = e.ctrlKey || e.metaKey;
   const k = e.key.toLowerCase();
+  if (e.key === "F1") return e.preventDefault(), showBackstage("help");
   if (ctrl && k === "o") return e.preventDefault(), void openFile();
   if (ctrl && (e.key === "Tab" || e.key === "PageDown" || e.key === "PageUp") && docs.length > 1) {
     e.preventDefault();
@@ -944,9 +1067,18 @@ void listen<string[]>("open-files", (e) => {
   void openPaths(e.payload);
 });
 
+// ---------- Updates / Fehlerprotokoll (werden weiter unten ergänzt) ----------
+async function checkForUpdates(_manual: boolean) {
+  toast("Updates werden bald unterstützt.", "info");
+}
+async function openLogFile() {
+  toast("Fehlerprotokoll folgt.", "info");
+}
+
 // ---------- Start ----------
 activate(cur);
 renderWelcome();
+void invoke<string>("user_name").then(initName).catch(() => undefined);
 void (async () => {
   const paths = await startupFiles().catch(() => [] as string[]);
   if (paths.length) await openPaths(paths);

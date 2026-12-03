@@ -1,6 +1,7 @@
 mod engine;
 mod fonts;
 mod print;
+mod protect;
 mod textedit;
 
 use engine::{DocInfo, EngineHandle, TextRun};
@@ -53,6 +54,12 @@ async fn write_file(request: Request<'_>) -> Result<(), String> {
 
 fn pdf_args<I: IntoIterator<Item = String>>(args: I) -> Vec<String> {
     args.into_iter().skip(1).filter(|a| a.to_lowercase().ends_with(".pdf")).collect()
+}
+
+/// Windows-Benutzername (Vorgabe für den Namen bei Kommentaren)
+#[tauri::command]
+fn user_name() -> String {
+    std::env::var("USERNAME").or_else(|_| std::env::var("USER")).unwrap_or_default()
 }
 
 /// PDFs, mit denen die App gestartet wurde („Öffnen mit“ / Doppelklick / mehrere Dateien).
@@ -122,6 +129,28 @@ async fn pdf_edit_text(engine: tauri::State<'_, EngineHandle>, doc: u32, edits: 
 #[tauri::command]
 async fn pdf_save(engine: tauri::State<'_, EngineHandle>, doc: u32) -> Result<Response, String> {
     engine.run(move |e| e.save(doc)).await.map(Response::new)
+}
+
+/// Kennwortschutz entfernen (Dokument wurde mit diesem Kennwort geöffnet). PDF als roher Body, Kennwort im Header
+#[tauri::command]
+async fn pdf_unprotect(request: Request<'_>) -> Result<Response, String> {
+    let bytes = raw_body(&request)?;
+    let password = header(&request, "password").unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || protect::unprotect(&bytes, &password))
+        .await
+        .map_err(|e| e.to_string())?
+        .map(Response::new)
+}
+
+/// PDF mit Kennwort schützen. PDF als roher Body, Schutz als JSON im Header „protection“
+#[tauri::command]
+async fn pdf_protect(request: Request<'_>) -> Result<Response, String> {
+    let bytes = raw_body(&request)?;
+    let p: protect::Protection = serde_json::from_str(&header(&request, "protection").ok_or("Schutzangaben fehlen")?).map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || protect::protect(&bytes, &p))
+        .await
+        .map_err(|e| e.to_string())?
+        .map(Response::new)
 }
 
 // ---- Drucken ----
@@ -213,12 +242,15 @@ pub fn run() {
             read_file,
             write_file,
             startup_files,
+            user_name,
             pdf_open,
             pdf_close,
             pdf_render,
             pdf_text,
             pdf_edit_text,
             pdf_save,
+            pdf_protect,
+            pdf_unprotect,
             print_printers,
             print_info,
             print_properties,

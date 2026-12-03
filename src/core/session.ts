@@ -3,9 +3,10 @@
 import { History } from "./history";
 import type { Annot, DocState, PageRef, SourceFile } from "./types";
 import { PageViewport, type BBox } from "./viewport";
-import { closePdf, editText, openPdf, pageText, renderTile, savePdf, type EnginePage, type TextEditReq, type TextEditResult, type TextRun } from "./engine";
+import { closePdf, editText, openPdf, pageText, renderTile, savePdf, unprotectPdf, type EngineDoc, type EnginePage, type Protection, type TextEditReq, type TextEditResult, type TextRun } from "./engine";
 import { uid } from "./geometry";
 import { readFormFields, type FormWidget } from "./forms";
+import { readAnnots } from "./annotations";
 
 export interface Source extends SourceFile {
   doc: number; // Engine-Dokument (Original)
@@ -25,6 +26,15 @@ export class Session {
   path: string | null = null;
   name = "";
   formWidgets: FormWidget[] = [];
+  /** Kennwortschutz, der beim Speichern wieder angewendet wird */
+  protection: Protection | null = null;
+  /** Dokument verbietet Änderungen (Rechteschutz): nur ansehen/drucken */
+  readOnly = false;
+  /** Kennwort, mit dem das Dokument geöffnet wurde (für den Druck schreibgeschützter Dokumente) */
+  openPassword = "";
+  mayPrint = true;
+  /** Eigenschaften aus der Datei (Titel, Autor, …) und technische Angaben */
+  fileMeta: Record<string, string> = {};
   private history = new History<DocState>(emptyState());
   private savedState: DocState = this.history.state;
   private listeners = new Set<Listener>();
@@ -42,8 +52,16 @@ export class Session {
   get isOpen() {
     return this.sources.length > 0;
   }
+  /** Änderungen außerhalb des Verlaufs (z. B. Kennwortschutz) */
+  private extraDirty = false;
   get dirty() {
-    return this.history.state !== this.savedState;
+    return this.extraDirty || this.history.state !== this.savedState;
+  }
+
+  setProtection(p: Protection | null) {
+    this.protection = p;
+    this.extraDirty = true;
+    this.emit("state");
   }
   get canUndo() {
     return this.history.canUndo;
@@ -60,26 +78,62 @@ export class Session {
     for (const l of this.listeners) l(reason);
   }
 
+  /** Datei vorbereiten: Schutz behandeln, Anmerkungen übernehmen, in der Engine öffnen */
+  private async prepare(bytes: Uint8Array, password?: string) {
+    let eng: EngineDoc = await openPdf(bytes, password);
+    let work = bytes;
+    let protection: Protection | null = null;
+    let readOnly = false;
+    if (eng.encrypted) {
+      if (eng.mayModify) {
+        // Ändern ist erlaubt: zum Bearbeiten entschlüsseln, beim Speichern wieder schützen
+        work = await unprotectPdf(bytes, password ?? "");
+        protection = { user: password ?? "", owner: "", print: eng.mayPrint, copy: true, edit: true };
+      } else {
+        readOnly = true;
+      }
+    }
+    const taken = readOnly ? { annots: new Map<number, Annot[]>(), bytes: null } : await readAnnots(work);
+    const base = taken.bytes ?? work;
+    if (base !== bytes) {
+      await closePdf(eng.doc);
+      eng = await openPdf(base);
+    }
+    return { eng, base, annots: taken.annots, protection, readOnly };
+  }
+
   /** neues Dokument laden (ersetzt das bisherige) */
   async load(bytes: Uint8Array, name: string, path: string | null, password?: string) {
-    const eng = await openPdf(bytes, password);
+    const p = await this.prepare(bytes, password);
     await this.closeAll();
-    this.sources = [{ name, bytes, doc: eng.doc, editDoc: eng.doc, editKey: "[]", version: 0, pages: eng.pages }];
+    const eng = p.eng;
+    this.sources = [{ name, bytes: p.base, doc: eng.doc, editDoc: eng.doc, editKey: "[]", version: 0, pages: eng.pages }];
     this.path = path;
     this.name = name;
+    this.protection = p.protection;
+    this.readOnly = p.readOnly;
+    this.mayPrint = eng.mayPrint;
+    this.openPassword = password ?? "";
+    this.fileMeta = await readMeta(p.readOnly ? null : p.base, bytes.length);
     const pages: PageRef[] = eng.pages.map((_, i) => ({ id: uid("p"), src: 0, index: i, rot: 0 }));
-    const st: DocState = { pages, annots: {}, scales: {}, form: {} };
+    const annots: Record<string, Annot[]> = {};
+    for (const [i, list] of p.annots) if (pages[i]) annots[pages[i].id] = list;
+    const st: DocState = { pages, annots, scales: {}, form: {} };
     this.history.reset(st);
     this.savedState = st;
-    this.formWidgets = await readFormFields(bytes);
+    this.formWidgets = p.readOnly ? [] : await readFormFields(p.base);
     this.emit("open");
   }
 
-  /** weitere Datei als Quelle für einzufügende Seiten öffnen */
-  async addSource(bytes: Uint8Array, name: string, password?: string): Promise<number> {
-    const eng = await openPdf(bytes, password);
-    this.sources.push({ name, bytes, doc: eng.doc, editDoc: eng.doc, editKey: "[]", version: 0, pages: eng.pages });
-    return this.sources.length - 1;
+  /** weitere Datei als Quelle für einzufügende Seiten öffnen. Liefert Quelle und deren Anmerkungen je Seite */
+  async addSource(bytes: Uint8Array, name: string, password?: string): Promise<{ src: number; annots: Map<number, Annot[]> }> {
+    const p = await this.prepare(bytes, password);
+    if (p.readOnly) {
+      await closePdf(p.eng.doc);
+      throw new Error("Das PDF ist gegen Änderungen geschützt; seine Seiten können nicht übernommen werden.");
+    }
+    this.sources.push({ name, bytes: p.base, doc: p.eng.doc, editDoc: p.eng.doc, editKey: "[]", version: 0, pages: p.eng.pages });
+    return { src: this.sources.length - 1, annots: p.annots };
   }
 
   async closeAll() {
@@ -95,6 +149,10 @@ export class Session {
     this.formWidgets = [];
     this.path = null;
     this.name = "";
+    this.protection = null;
+    this.readOnly = false;
+    this.mayPrint = true;
+    this.fileMeta = {};
     this.history.reset(emptyState());
     this.savedState = this.history.state;
   }
@@ -186,6 +244,7 @@ export class Session {
     this.path = path;
     this.name = name;
     this.savedState = this.state;
+    this.extraDirty = false;
     this.emit("saved");
   }
 
@@ -200,7 +259,8 @@ export class Session {
     this.setAnnots(pageId, [...this.annotsOf(pageId), a]);
   }
   replaceAnnot(pageId: string, a: Annot) {
-    this.setAnnots(pageId, this.annotsOf(pageId).map((x) => (x.id === a.id ? a : x)));
+    const changed = { ...a, modified: new Date().toISOString() };
+    this.setAnnots(pageId, this.annotsOf(pageId).map((x) => (x.id === a.id ? changed : x)));
   }
   removeAnnot(pageId: string, id: string) {
     this.setAnnots(pageId, this.annotsOf(pageId).filter((x) => x.id !== id));
@@ -281,4 +341,29 @@ export class Session {
 
 export function emptyState(): DocState {
   return { pages: [], annots: {}, scales: {}, form: {} };
+}
+
+/** Eigenschaften und technische Angaben der Datei lesen */
+async function readMeta(bytes: Uint8Array | null, size: number): Promise<Record<string, string>> {
+  const out: Record<string, string> = { size: String(size) };
+  if (!bytes) return out;
+  try {
+    const { PDFDocument } = await import("pdf-lib");
+    const d = await PDFDocument.load(bytes, { updateMetadata: false });
+    const fmt = (x?: Date) => (x ? x.toLocaleString("de-DE") : "");
+    Object.assign(out, {
+      title: d.getTitle() ?? "",
+      author: d.getAuthor() ?? "",
+      subject: d.getSubject() ?? "",
+      keywords: d.getKeywords() ?? "",
+      creator: d.getCreator() ?? "",
+      producer: d.getProducer() ?? "",
+      created: fmt(d.getCreationDate()),
+      modified: fmt(d.getModificationDate()),
+      version: new TextDecoder().decode(bytes.subarray(0, 16)).match(/%PDF-(\d\.\d)/)?.[1] ?? "",
+    });
+  } catch {
+    /* ohne Angaben */
+  }
+  return out;
 }

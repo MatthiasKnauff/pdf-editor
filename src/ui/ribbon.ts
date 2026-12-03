@@ -33,8 +33,14 @@ export class Ribbon {
   private panels = new Map<string, HTMLElement>();
   active = "";
 
-  constructor(tabs: RibbonTab[], extra?: HTMLElement) {
+  constructor(tabs: RibbonTab[], fileMenu?: () => void) {
     const tabRow = el("div", { class: "ribbon-tabs", role: "tablist" });
+    if (fileMenu) {
+      // „Datei“ öffnet wie in Office eine eigene Seite statt eines Bandes
+      const fb = el("button", { class: "ribbon-file", title: "Datei: Öffnen, Speichern, Exportieren, Einstellungen, Hilfe" }, "Datei");
+      fb.addEventListener("click", fileMenu);
+      tabRow.append(fb);
+    }
     const body = el("div", { class: "ribbon-body" });
     for (const tab of tabs) {
       const tb = el("button", { class: "ribbon-tab", role: "tab" }, tab.label);
@@ -60,7 +66,6 @@ export class Ribbon {
       body.append(panel);
       this.panels.set(tab.id, panel);
     }
-    if (extra) tabRow.append(extra);
     this.el = el("div", { class: "ribbon" }, tabRow, body);
     this.show(tabs[0].id);
   }

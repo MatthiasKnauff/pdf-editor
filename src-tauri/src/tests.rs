@@ -138,3 +138,24 @@ fn ersatzschrift_nur_einmal_eingebettet() {
     let font = std::fs::metadata("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf").unwrap().len() as usize;
     assert!(size < font * 2, "Schrift doppelt eingebettet: {size} Bytes");
 }
+
+#[test]
+fn kennwortschutz_setzen_und_oeffnen() {
+    let bytes = fixture("rotated.pdf");
+    let p = crate::protect::Protection { user: "geheim".into(), owner: "".into(), print: true, copy: false, edit: false };
+    let locked = crate::protect::protect(&bytes, &p).unwrap();
+    let e = engine();
+    let l2 = locked.clone();
+    let err = e.run_blocking(move |en| en.open(l2, None)).err().unwrap();
+    assert_eq!(err, "PASSWORD");
+    let doc = e.run_blocking(move |en| en.open(locked, Some("geheim".into()))).unwrap();
+    assert_eq!(doc.pages.len(), 2);
+    // Schutz entfernen -> ohne Kennwort lesbar und ohne Verweis auf die alte Verschlüsselung
+    let l3 = crate::protect::protect(&fixture("form.pdf"), &p).unwrap();
+    let open = crate::protect::unprotect(&l3, "geheim").unwrap();
+    let text = String::from_utf8_lossy(&open);
+    assert!(!text.contains("/Encrypt"), "Verschlüsselungsverweis übrig");
+    assert!(text.contains("/AcroForm"));
+    assert!(e.run_blocking(move |en| en.open(open, None)).is_ok());
+    let _ = doc;
+}

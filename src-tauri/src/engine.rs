@@ -33,9 +33,16 @@ pub struct PageInfo {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DocInfo {
     pub doc: u32,
     pub pages: Vec<PageInfo>,
+    /// Dokument ist verschlüsselt (Kennwort- oder Rechteschutz)
+    pub encrypted: bool,
+    /// Ändern laut Rechten erlaubt
+    pub may_modify: bool,
+    /// Drucken laut Rechten erlaubt
+    pub may_print: bool,
 }
 
 /// Ein zusammenhängendes Textstück einer Zeile (für Suche, Auswahl, Text ändern)
@@ -215,7 +222,10 @@ impl Engine {
             let rot = unsafe { self.b().FPDFPage_GetRotation(page) };
             pages.push(PageInfo { bbox: [r.left, r.bottom, r.right, r.top], rotate: (rot.rem_euclid(4)) * 90 });
         }
-        Ok(DocInfo { doc: id, pages })
+        let encrypted = unsafe { self.b().FPDF_GetSecurityHandlerRevision(handle) } != -1;
+        let perms = unsafe { self.b().FPDF_GetDocPermissions(handle) } as u32;
+        // Bit 3 (Wert 4): Drucken, Bit 4 (Wert 8): Ändern; unverschlüsselt ist alles erlaubt
+        Ok(DocInfo { doc: id, pages, encrypted, may_modify: !encrypted || perms & 8 != 0, may_print: !encrypted || perms & 4 != 0 })
     }
 
     pub fn close(&mut self, id: u32) {

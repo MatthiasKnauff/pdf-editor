@@ -3,7 +3,7 @@
 import type { Annot, FontFamily, PageScale, Pt, Rect } from "../core/types";
 import type { PageViewport } from "../core/viewport";
 import { annotBounds, areaLabel, centroid, hasRect, lengthLabel } from "../core/geometry";
-import { uprightFrame } from "../core/exporter";
+import { uprightFrame, quadsOf } from "../core/annotations";
 
 const NS = "http://www.w3.org/2000/svg";
 
@@ -85,9 +85,24 @@ export function annotElement(a: Annot, vp: PageViewport, scale?: PageScale): SVG
       const r = vp.rectToView(a.rect);
       return s("ellipse", { cx: r.x + r.w / 2, cy: r.y + r.h / 2, rx: r.w / 2, ry: r.h / 2, fill: a.fill ?? "none", stroke: a.color, "stroke-width": a.width * k });
     }
-    case "highlight": {
-      const r = vp.rectToView(a.rect);
-      return s("rect", { x: r.x, y: r.y, width: r.w, height: r.h, fill: a.color, "fill-opacity": 0.4, style: "mix-blend-mode:multiply" });
+    case "highlight":
+    case "underline":
+    case "strike": {
+      const g = s("g");
+      for (const q of quadsOf(a)) {
+        const r = vp.rectToView(q);
+        if (a.type === "highlight") {
+          g.append(s("rect", { x: r.x, y: r.y, width: r.w, height: r.h, fill: a.color, "fill-opacity": 0.4, style: "mix-blend-mode:multiply" }));
+          continue;
+        }
+        // Linie entlang der Zeile (Zeilenrichtung: längere Seite)
+        const horiz = r.w >= r.h;
+        const t = Math.max(1, (horiz ? r.h : r.w) * 0.07);
+        const f = a.type === "underline" ? 0.92 : 0.55;
+        if (horiz) g.append(s("line", { x1: r.x, y1: r.y + r.h * f, x2: r.x + r.w, y2: r.y + r.h * f, stroke: a.color, "stroke-width": t }));
+        else g.append(s("line", { x1: r.x + r.w * (1 - f), y1: r.y, x2: r.x + r.w * (1 - f), y2: r.y + r.h, stroke: a.color, "stroke-width": t }));
+      }
+      return g;
     }
     case "text": {
       const o = vp.toView(a.pos);
