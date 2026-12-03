@@ -11,6 +11,7 @@ import { openBackstage, type BackstagePage } from "./features/backstage";
 import type { Annot, DocState, PageRef, Rect } from "./core/types";
 import { showMenu } from "./ui/menu";
 import { Sidebar } from "./view/sidebar";
+import { askRestore, backup, discardBackup, findBackups, loadBackup } from "./features/recovery";
 import { tempDir } from "@tauri-apps/api/path";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { SCALE_PRESETS, annotBounds, moveAnnot, normRect, scaleFromRatio, uid } from "./core/geometry";
@@ -57,6 +58,8 @@ side.append(sidebar.el);
 
 /** ein geöffnetes Dokument (Register) mit eigener Ansicht, Werkzeugen, Suche und Miniaturen */
 interface Doc {
+  /** fester Schlüssel für die automatische Sicherung */
+  key: string;
   session: Session;
   viewer: Viewer;
   tools: Tools;
@@ -79,7 +82,7 @@ function createDoc(): Doc {
   center.append(host);
   const s = new Session();
   // Werkzeuge und Ansicht verweisen gegenseitig aufeinander: Objekt zuerst anlegen, dann füllen
-  const doc = { session: s, host } as unknown as Doc;
+  const doc = { key: uid("doc"), session: s, host } as unknown as Doc;
   const v = new Viewer(s, host, {
     overlay: (pageId) => ({
       selected: doc.tools?.selection?.pageId === pageId ? doc.tools.selection.id : null,
@@ -198,6 +201,7 @@ function renderTabs() {
 async function closeDoc(doc: Doc): Promise<boolean> {
   activate(doc);
   if (!(await confirmDiscard())) return false;
+  void discardBackup(doc.key);
   await doc.session.closeAll();
   const i = docs.indexOf(doc);
   if (docs.length === 1) {
@@ -670,6 +674,7 @@ async function save(as = false): Promise<boolean> {
     prog.set(1, 2, "Datei wird geschrieben …");
     await writeFile(path, bytes);
     session.markSaved(path, baseName(path));
+    void discardBackup(cur.key);
     addRecent(path);
     prog.close();
     toast("Gespeichert");
@@ -1257,6 +1262,7 @@ void appWindow.onCloseRequested(async (e) => {
     activate(d);
     if (!(await confirmDiscard())) return;
   }
+  for (const d of docs) await discardBackup(d.key);
   await appWindow.destroy();
 });
 
@@ -1272,7 +1278,13 @@ async function checkForUpdates(_manual: boolean) {
   toast("Updates werden bald unterstützt.", "info");
 }
 async function openLogFile() {
-  toast("Fehlerprotokoll folgt.", "info");
+  const p = await invoke<string | null>("log_path").catch(() => null);
+  if (!p) return toast("Kein Fehlerprotokoll vorhanden.", "info");
+  try {
+    await openPath(p);
+  } catch {
+    toast(`Noch keine Fehler protokolliert (${p}).`, "info");
+  }
 }
 
 // ---------- Start ----------
@@ -1280,6 +1292,25 @@ activate(cur);
 renderWelcome();
 void invoke<string>("user_name").then(initName).catch(() => undefined);
 void (async () => {
+  const found = await findBackups();
+  if (found.length) {
+    if (await askRestore(found)) {
+      for (const f of found) {
+        try {
+          const d = docForNewFile();
+          await d.session.restore(await loadBackup(f.dir, f.snap));
+          d.key = f.key; // gleiche Sicherung weiterführen
+        } catch (e) {
+          toast(`„${f.snap.name}“ konnte nicht wiederhergestellt werden: ${String(e)}`, "error");
+          await discardBackup(f.key);
+        }
+      }
+    } else {
+      for (const f of found) await discardBackup(f.key);
+    }
+  }
   const paths = await startupFiles().catch(() => [] as string[]);
   if (paths.length) await openPaths(paths);
+  // automatische Sicherung: jede Minute prüfen, ob eine fällig ist
+  setInterval(() => docs.forEach((d) => void backup(d)), 60_000);
 })();

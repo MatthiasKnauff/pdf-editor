@@ -134,6 +134,26 @@ export class Session {
     this.emit("open");
   }
 
+  /** Dokument aus einer automatischen Sicherung wiederherstellen (gilt danach als ungespeichert) */
+  async restore(snap: { name: string; path: string | null; sources: SourceFile[]; state: DocState; hiddenLayers: string[] }) {
+    const opened = [];
+    for (const src of snap.sources) opened.push({ ...src, eng: await openPdf(src.bytes) });
+    await this.closeAll();
+    this.sources = opened.map((o) => ({ name: o.name, bytes: o.bytes, doc: o.eng.doc, editDoc: o.eng.doc, editKey: "[]", version: 0, pages: o.eng.pages }));
+    this.path = snap.path;
+    this.name = snap.name;
+    const base = this.sources[0].bytes;
+    this.fileMeta = await readMeta(base, base.length);
+    this.structure = await readStructure(base);
+    this.defaultHidden = layerKey(new Set(this.structure.layers.filter((l) => !l.visible).map((l) => l.ref)));
+    this.hiddenLayers = new Set(snap.hiddenLayers);
+    this.formWidgets = await readFormFields(base);
+    this.history.reset(snap.state);
+    this.savedState = emptyState(); // ungespeichert
+    this.emit("open");
+    this.scheduleEdits();
+  }
+
   /** weitere Datei als Quelle für einzufügende Seiten öffnen. Liefert Quelle und deren Anmerkungen je Seite */
   async addSource(bytes: Uint8Array, name: string, password?: string): Promise<{ src: number; annots: Map<number, Annot[]> }> {
     const p = await this.prepare(bytes, password);

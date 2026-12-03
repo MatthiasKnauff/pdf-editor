@@ -57,6 +57,53 @@ fn pdf_args<I: IntoIterator<Item = String>>(args: I) -> Vec<String> {
     args.into_iter().skip(1).filter(|a| a.to_lowercase().ends_with(".pdf")).collect()
 }
 
+// ---- Automatische Sicherung (Ordner im Programmprofil) ----
+
+fn recovery_root(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("sicherung");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+/// nur einfache Ordnernamen zulassen (kein Zugriff außerhalb des Sicherungsordners)
+fn safe_name(name: &str) -> Result<&str, String> {
+    if name.is_empty() || name.contains(['/', '\\', ':']) || name.contains("..") {
+        return Err("Ungültiger Name".into());
+    }
+    Ok(name)
+}
+
+/// Ordner für die Sicherung eines Dokuments (wird angelegt)
+#[tauri::command]
+fn recovery_dir(app: tauri::AppHandle, name: String) -> Result<String, String> {
+    let dir = recovery_root(&app)?.join(safe_name(&name)?);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.to_string_lossy().to_string())
+}
+
+/// vorhandene Sicherungen (Ordnernamen)
+#[tauri::command]
+fn recovery_list(app: tauri::AppHandle) -> Result<Vec<String>, String> {
+    let root = recovery_root(&app)?;
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(root).map_err(|e| e.to_string())?.flatten() {
+        if e.path().join("sicherung.json").exists() {
+            out.push(e.file_name().to_string_lossy().to_string());
+        }
+    }
+    Ok(out)
+}
+
+/// Sicherung löschen
+#[tauri::command]
+fn recovery_remove(app: tauri::AppHandle, name: String) -> Result<(), String> {
+    let dir = recovery_root(&app)?.join(safe_name(&name)?);
+    if dir.exists() {
+        std::fs::remove_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 /// Eintrag ins Fehlerprotokoll (Fehler der Oberfläche)
 #[tauri::command]
 fn log_write(message: String) {
@@ -261,6 +308,9 @@ pub fn run() {
             startup_files,
             user_name,
             log_write,
+            recovery_dir,
+            recovery_list,
+            recovery_remove,
             log_path,
             pdf_open,
             pdf_close,
