@@ -45,6 +45,8 @@
         }
       ]
     },
-    "core:path:default"
+    "core:path:default",
+    "updater:default",
+    "process:allow-restart"
   ]
 }

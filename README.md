@@ -16,6 +16,16 @@ PDF-Viewer und -Editor für Windows – mit Zusatzfunktionen für Architekten (M
 
 **Werkzeuge:** Texterkennung (OCR, Deutsch/Englisch, offline)
 
+**Datei-Seite wie Office:** Informationen und Eigenschaften, Öffnen (zuletzt verwendet), Speichern, Exportieren (flach, Bilder), Kennwortschutz (AES-256), Einstellungen, Hilfe mit Tastenkürzeln
+
+**Anmerkungen:** werden als echte PDF-Anmerkungen gespeichert (in Acrobat, Edge usw. sichtbar und bearbeitbar), Anmerkungen anderer Programme werden übernommen
+
+**Seitenleiste:** Seiten, Lesezeichen, Kommentare, Ebenen, Anhänge · **Rechtsklick-Menüs** auf Seiten und Anmerkungen
+
+**Absturzschutz:** geänderte Dokumente werden regelmäßig gesichert (Intervall in den Einstellungen) und nach einem Absturz zur Wiederherstellung angeboten; kennwortgeschützte Dokumente werden nicht gesichert. Fehler landen im Fehlerprotokoll (Datei › Über)
+
+**Automatische Updates:** beim Start (abschaltbar) und über Datei › Über › Nach Updates suchen
+
 **Plan:** Maßstab je Seite (1:1 … 1:5000 oder kalibrieren), Längen- und Flächenmessung (mit Umfang), Planvergleich alter/neuer Stand
 
 ## Tastenkürzel
@@ -56,5 +66,13 @@ Nach jeder Änderung zeigt das Programm an, welche Schrift verwendet wurde.
 npm ci
 npm run tauri dev          # PDFium-Bibliothek muss erreichbar sein (PDFIUM_DIR)
 ```
+
+### Signaturen (GitHub-Secrets)
+
+| Secret | Zweck |
+|---|---|
+| `TAURI_SIGNING_PRIVATE_KEY` | signiert die Update-Dateien; ohne diesen Schlüssel gibt es keine `latest.json` und keine automatischen Updates |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Kennwort dazu (leer lassen, wenn keins) |
+| `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD` | Code-Signatur-Zertifikat (PFX als Base64) – vorbereitet, wird nur genutzt, wenn vorhanden |
 
 Builds laufen über GitHub Actions: jeder Push auf `main` erzeugt einen Test-Installer `PDF-Editor_<Version>_x64-setup.exe` (Artefakt), eine veröffentlichte Release bekommt den Installer angehängt.

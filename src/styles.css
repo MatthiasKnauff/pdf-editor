@@ -25,7 +25,9 @@ input, select, textarea { font: inherit; color: inherit; }
 .muted { color: var(--muted); }
 .spacer { flex: 1; }
 .hidden { display: none !important; }
-.icon { flex-shrink: 0; }
+.icon { flex-shrink: 0; color: var(--ic, currentColor); }
+.btn.primary .icon { color: currentColor; }
+:disabled .icon { filter: grayscale(1); }
 
 .app { display: flex; flex-direction: column; height: 100vh; }
 .main { flex: 1; display: flex; min-height: 0; }
@@ -297,3 +299,4 @@ kbd { background: #f3f3f3; border: 1px solid #d0d0d0; border-bottom-width: 2px; 
 .att { display: flex; gap: 8px; padding: 8px 4px; border-bottom: 1px solid var(--line-soft); }
 .att-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 12px; }
 .att-main b { overflow: hidden; text-overflow: ellipsis; }
+.dlg pre.notes { max-height: 220px; overflow: auto; white-space: pre-wrap; background: #f6f7f9; border: 1px solid var(--line, #e1e4e8); border-radius: 6px; padding: 8px 10px; font: 12px/1.45 inherit; }

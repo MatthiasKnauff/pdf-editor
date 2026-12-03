@@ -11,6 +11,7 @@ import { openBackstage, type BackstagePage } from "./features/backstage";
 import type { Annot, DocState, PageRef, Rect } from "./core/types";
 import { showMenu } from "./ui/menu";
 import { Sidebar } from "./view/sidebar";
+import { checkForUpdates as checkUpdates } from "./features/updates";
 import { askRestore, backup, discardBackup, findBackups, loadBackup } from "./features/recovery";
 import { tempDir } from "@tauri-apps/api/path";
 import { openPath } from "@tauri-apps/plugin-opener";
@@ -1273,9 +1274,9 @@ void listen<string[]>("open-files", (e) => {
   void openPaths(e.payload);
 });
 
-// ---------- Updates / Fehlerprotokoll (werden weiter unten ergänzt) ----------
-async function checkForUpdates(_manual: boolean) {
-  toast("Updates werden bald unterstützt.", "info");
+// ---------- Updates / Fehlerprotokoll ----------
+function checkForUpdates(manual: boolean) {
+  return checkUpdates(manual, () => docs.filter((d) => d.session.dirty).map((d) => d.session.name));
 }
 async function openLogFile() {
   const p = await invoke<string | null>("log_path").catch(() => null);
@@ -1311,6 +1312,7 @@ void (async () => {
   }
   const paths = await startupFiles().catch(() => [] as string[]);
   if (paths.length) await openPaths(paths);
+  if (settings().autoUpdate) void checkForUpdates(false);
   // automatische Sicherung: jede Minute prüfen, ob eine fällig ist
   setInterval(() => docs.forEach((d) => void backup(d)), 60_000);
 })();
