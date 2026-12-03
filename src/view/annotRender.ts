@@ -114,26 +114,44 @@ export function annotElement(a: Annot, vp: PageViewport, scale?: PageScale): SVG
     }
     case "text": {
       const o = vp.toView(a.pos);
+      const g = s("g");
+      if (a.cover) {
+        const c = vp.rectToView(a.cover);
+        g.append(s("rect", { x: c.x, y: c.y, width: c.w, height: c.h, fill: "#fff" }));
+      }
       const t = s("text", { transform: `translate(${o.x} ${o.y}) rotate(${vp.viewAngle(a.angle)})`, fill: a.color, "font-size": a.size * k, "font-family": FONT_CSS[a.font] });
       a.text.split("\n").forEach((line, i) => {
         const span = s("tspan", { x: 0, y: i * a.size * 1.2 * k });
         span.textContent = line || " ";
         t.append(span);
       });
-      return t;
+      g.append(t);
+      return g;
     }
     case "note": {
       const r = vp.rectToView({ x: a.pos.x, y: a.pos.y - 18, w: 18, h: 18 });
       const g = s("g", { class: "note" });
-      const title = s("title");
-      title.textContent = a.text;
       g.append(
-        title,
         s("rect", { x: r.x, y: r.y, width: r.w, height: r.h * 0.8, rx: 3, fill: a.color, stroke: "#8a6a10", "stroke-width": 1 }),
         s("polygon", { points: `${r.x + r.w * 0.25},${r.y + r.h * 0.8} ${r.x + r.w * 0.5},${r.y + r.h * 0.8} ${r.x + r.w * 0.25},${r.y + r.h}`, fill: a.color, stroke: "#8a6a10", "stroke-width": 1 }),
         s("line", { x1: r.x + r.w * 0.2, y1: r.y + r.h * 0.3, x2: r.x + r.w * 0.8, y2: r.y + r.h * 0.3, stroke: "#8a6a10" }),
         s("line", { x1: r.x + r.w * 0.2, y1: r.y + r.h * 0.5, x2: r.x + r.w * 0.65, y2: r.y + r.h * 0.5, stroke: "#8a6a10" }),
       );
+      // Sprechblase mit dem Text: erscheint, wenn die Maus über dem Symbol steht (feste Bildschirmgröße)
+      if (a.text.trim()) {
+        const lines = wrapLines(a.text, 34);
+        const lh = 15, padX = 8, w = Math.min(260, Math.max(...lines.map((l) => l.length)) * 6.6 + 2 * padX), h = lines.length * lh + 10;
+        const pop = s("g", { class: "note-pop", transform: `translate(${r.x + r.w + 4} ${r.y})` });
+        pop.append(s("rect", { x: 0, y: 0, width: w, height: h, rx: 5, fill: "#fff8d6", stroke: "#c9a227", "stroke-width": 1 }));
+        const t = s("text", { x: padX, y: 5, "font-size": 12, "font-family": "Segoe UI, Arial, sans-serif", fill: "#222" });
+        lines.forEach((l, i) => {
+          const sp = s("tspan", { x: padX, y: 5 + (i + 1) * lh - 3 });
+          sp.textContent = l || " ";
+          t.append(sp);
+        });
+        pop.append(t);
+        g.append(pop);
+      }
       return g;
     }
     case "image": {
@@ -236,4 +254,20 @@ export function renderAnnotLayer(svg: SVGSVGElement, list: Annot[], vp: PageView
     const e = selectionElement(sel, vp);
     if (e) svg.append(e);
   }
+}
+
+/** Text in Zeilen von höchstens n Zeichen (an Leerzeichen), Zeilenumbrüche bleiben */
+function wrapLines(text: string, n: number): string[] {
+  const out: string[] = [];
+  for (const para of text.split("\n")) {
+    let line = "";
+    for (const word of para.split(" ")) {
+      if (line && (line + " " + word).length > n) {
+        out.push(line);
+        line = word;
+      } else line = line ? line + " " + word : word;
+    }
+    out.push(line);
+  }
+  return out.slice(0, 20);
 }

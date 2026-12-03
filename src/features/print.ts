@@ -3,7 +3,8 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type { Session } from "../core/session";
-import type { PageRef } from "../core/types";
+import type { PageRef, Rect } from "../core/types";
+import { PDFDocument } from "pdf-lib";
 import { exportPdf, ExportError } from "../core/exporter";
 import { unprotectPdf } from "../core/engine";
 import { parseRange } from "../core/pages";
@@ -25,26 +26,29 @@ interface PrinterInfo {
 }
 
 type Scale = "fit" | "actual" | "shrink";
+/** Papierausrichtung: automatisch je Seite oder fest */
+type Orient = "auto" | "portrait" | "landscape";
 const PREFS = "pdfeditor.print";
 
 interface Prefs {
   printer?: string;
   scale: Scale;
+  orient: Orient;
   annots: boolean;
   gray: boolean;
 }
 
 function loadPrefs(): Prefs {
   try {
-    return { scale: "fit", annots: true, gray: false, ...JSON.parse(localStorage.getItem(PREFS) ?? "{}") };
+    return { scale: "fit", orient: "auto", annots: true, gray: false, ...JSON.parse(localStorage.getItem(PREFS) ?? "{}") };
   } catch {
-    return { scale: "fit", annots: true, gray: false };
+    return { scale: "fit", orient: "auto", annots: true, gray: false };
   }
 }
 
 /** Seite (in mm, nach Drehung) auf einem Blatt platzieren – wie im Rust-Teil */
-function placeMm(pw: number, ph: number, paperW: number, paperH: number, scale: Scale, margin = 4) {
-  const landscape = pw > ph;
+function placeMm(pw: number, ph: number, paperW: number, paperH: number, scale: Scale, orient: Orient, margin = 4) {
+  const landscape = orient === "auto" ? pw > ph : orient === "landscape";
   const [W, H] = landscape ? [Math.max(paperW, paperH), Math.min(paperW, paperH)] : [Math.min(paperW, paperH), Math.max(paperW, paperH)];
   const fit = Math.min((W - 2 * margin) / pw, (H - 2 * margin) / ph);
   const f = scale === "actual" ? 1 : scale === "shrink" ? Math.min(1, fit) : fit;
@@ -56,6 +60,8 @@ export interface PrintContext {
   currentIndex: number;
   selectedIds: string[];
   preview: (ref: PageRef) => Promise<HTMLCanvasElement | null>;
+  /** gerade sichtbarer Ausschnitt der aktuellen Seite (PDF-Raum) */
+  visible: { index: number; rect: Rect } | null;
 }
 
 export async function printDocument(ctx: PrintContext) {
@@ -81,6 +87,8 @@ export async function printDocument(ctx: PrintContext) {
   if (preferred) printerSel.value = preferred.name;
   const propsBtn = el("button", { class: "btn small", type: "button" }, "Eigenschaften …");
   const paperSel = el("select", {}) as HTMLSelectElement;
+  const orientSel = el("select", {}, el("option", { value: "auto", title: "Hoch oder quer, je nach Seite" }, "Automatisch"), el("option", { value: "portrait" }, "Hochformat"), el("option", { value: "landscape" }, "Querformat")) as HTMLSelectElement;
+  orientSel.value = prefs.orient;
   const copies = el("input", { type: "number", min: "1", max: "999", value: "1", class: "num" }) as HTMLInputElement;
   const collate = el("input", { type: "checkbox" }) as HTMLInputElement;
   collate.checked = true;
@@ -99,7 +107,9 @@ export async function printDocument(ctx: PrintContext) {
     radio("pages", "current", `Aktuelle Seite (${ctx.currentIndex + 1})`),
     ...(sel.length ? [radio("pages", "selected", `Ausgewählte Seiten (${sel.length})`)] : []),
     radio("pages", "range", "Seiten: ", false, rangeInput),
+    ...(ctx.visible ? [radio("pages", "view", `Sichtbarer Bereich (Seite ${ctx.visible.index + 1}, wie gerade gezoomt)`)] : []),
   );
+  const viewMode = () => (pageOpts.querySelector('input[name="pages"]:checked') as HTMLInputElement).value === "view";
   rangeInput.addEventListener("focus", () => ((pageOpts.querySelector('input[value="range"]') as HTMLInputElement).checked = true));
 
   const scaleOpts = el(
@@ -146,6 +156,7 @@ export async function printDocument(ctx: PrintContext) {
   const selectedPages = (): number[] | null => {
     const v = (pageOpts.querySelector('input[name="pages"]:checked') as HTMLInputElement).value;
     if (v === "current") return [ctx.currentIndex];
+    if (v === "view" && ctx.visible) return [ctx.visible.index];
     if (v === "selected") return sel.map((id) => pages.findIndex((p) => p.id === id)).filter((i) => i >= 0);
     if (v === "range") return parseRange(rangeInput.value, pages.length);
     return pages.map((_, i) => i);
@@ -173,10 +184,12 @@ export async function printDocument(ctx: PrintContext) {
     navLabel.textContent = `Seite ${previewPos + 1} von ${list.length}`;
     const ref = pages[list[previewPos]];
     const vp = session.viewport(ref, 1);
-    const pw = (vp.width * 25.4) / 72;
-    const ph = (vp.height * 25.4) / 72;
+    // Ausschnitt in Punkt der Ansicht (bei „Sichtbarer Bereich“), sonst die ganze Seite
+    const cut = viewMode() && ctx.visible ? vp.rectToView(ctx.visible.rect) : { x: 0, y: 0, w: vp.width, h: vp.height };
+    const pw = (cut.w * 25.4) / 72;
+    const ph = (cut.h * 25.4) / 72;
     const paper = paperMm();
-    const pl = placeMm(pw, ph, paper.w, paper.h, scaleValue());
+    const pl = placeMm(pw, ph, paper.w, paper.h, scaleValue(), orientSel.value as Orient);
     const k = Math.min((cw - 30) / pl.W, (ch - 30) / pl.H);
     const ox = (cw - pl.W * k) / 2;
     const oy = (ch - pl.H * k) / 2;
@@ -194,7 +207,8 @@ export async function printDocument(ctx: PrintContext) {
     ctx2.clip();
     if (img) {
       if (gray.checked) ctx2.filter = "grayscale(1)";
-      ctx2.drawImage(img, x, y, pl.w * k, pl.h * k);
+      const sx = img.width / vp.width;
+      ctx2.drawImage(img, cut.x * sx, cut.y * sx, cut.w * sx, cut.h * sx, x, y, pl.w * k, pl.h * k);
       ctx2.filter = "none";
     }
     ctx2.strokeStyle = "#bbb";
@@ -205,7 +219,7 @@ export async function printDocument(ctx: PrintContext) {
     if (pl.tooBig) error.textContent = `Seite ${list[previewPos] + 1} ist größer als das Papier und wird in tatsächlicher Größe abgeschnitten.`;
   };
 
-  for (const e of [paperSel, copies, rangeInput, gray]) e.addEventListener("input", () => void drawPreview());
+  for (const e of [paperSel, orientSel, copies, rangeInput, gray]) e.addEventListener("input", () => void drawPreview());
   for (const e of [pageOpts, scaleOpts]) e.addEventListener("change", () => void drawPreview());
   printerSel.addEventListener("change", () => void loadPrinter());
   prevBtn.onclick = () => {
@@ -231,7 +245,7 @@ export async function printDocument(ctx: PrintContext) {
     printers.length
       ? row("Drucker", printerSel, propsBtn)
       : el("div", { class: "print-error" }, "Kein Drucker gefunden. Bitte in Windows einen Drucker einrichten."),
-    row("Papier", paperSel),
+    row("Papier", paperSel, orientSel),
     row("Kopien", copies, el("label", { class: "opt" }, collate, " sortieren")),
     row("Seiten", pageOpts),
     row("Größe", scaleOpts),
@@ -269,11 +283,12 @@ export async function printDocument(ctx: PrintContext) {
     copies: Math.max(1, Math.min(999, parseInt(copies.value, 10) || 1)),
     collate: collate.checked,
     scale: scaleValue(),
+    orientation: orientSel.value as Orient,
     paper: Number(paperSel.value || 0),
     gray: gray.checked,
   };
   try {
-    localStorage.setItem(PREFS, JSON.stringify({ printer: job.printer, scale: job.scale, annots: annots.checked, gray: job.gray }));
+    localStorage.setItem(PREFS, JSON.stringify({ printer: job.printer, scale: job.scale, orient: job.orientation, annots: annots.checked, gray: job.gray }));
   } catch {
     /* egal */
   }
@@ -282,9 +297,10 @@ export async function printDocument(ctx: PrintContext) {
   prog.set(0, 2, "Druckdaten werden erstellt …");
   try {
     // schreibgeschützte Dokumente unverändert drucken (nur für den Druck entschlüsselt, nichts wird gespeichert)
-    const bytes = session.readOnly
+    let bytes = session.readOnly
       ? await unprotectPdf(session.sources[0].bytes, session.openPassword)
       : await exportPdf(await session.exportSources({ forPrint: true }), session.state, { skipAnnots: !annots.checked });
+    if (viewMode() && ctx.visible) bytes = await cropPage(bytes, ctx.visible.index, ctx.visible.rect);
     prog.set(1, 2, `${list.length} Seite(n) werden an „${job.printer}“ gesendet …`);
     await invoke("print_run", bytes, { headers: { job: encodeURIComponent(JSON.stringify(job)) } });
     prog.close();
@@ -293,4 +309,11 @@ export async function printDocument(ctx: PrintContext) {
     prog.close();
     toast("Drucken fehlgeschlagen: " + (e instanceof ExportError ? e.message : String(e)), "error");
   }
+}
+
+/** Nur für den Druck: Seite auf den sichtbaren Ausschnitt beschneiden (CropBox im Seitenraum, Drehung bleibt) */
+async function cropPage(bytes: Uint8Array, index: number, r: Rect): Promise<Uint8Array> {
+  const doc = await PDFDocument.load(bytes, { updateMetadata: false });
+  doc.getPage(index).setCropBox(r.x, r.y, r.w, r.h);
+  return doc.save({ useObjectStreams: false });
 }

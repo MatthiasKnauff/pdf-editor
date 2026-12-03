@@ -17,7 +17,7 @@ export type ToolId =
 export const TOOL_HINTS: Record<ToolId, string> = {
   select: "Klicken: Anmerkung wählen · Ziehen: verschieben · Entf: löschen · Doppelklick: Text bearbeiten",
   hand: "Ziehen: Ansicht verschieben (auch mit Leertaste oder mittlerer Maustaste)",
-  textedit: "Auf vorhandenen Text klicken, ändern, Enter übernimmt · Esc bricht ab",
+  textedit: "Auf vorhandenen Text klicken und ändern · Enter: neue Zeile · Strg+Enter oder Klick daneben übernimmt · Esc bricht ab",
   text: "Klicken und schreiben · Strg+Enter oder Klick daneben übernimmt",
   note: "Klicken: Kommentar setzen",
   highlight: "Rechteck über den Text ziehen",
@@ -33,12 +33,12 @@ export const TOOL_HINTS: Record<ToolId, string> = {
   stamp: "Klicken oder Rahmen ziehen: Stempel setzen",
   signature: "Klicken oder Rahmen ziehen: Unterschrift setzen",
   image: "Klicken oder Rahmen ziehen: Bild setzen",
-  measure: "Strecke ziehen (Umschalt: waagerecht/senkrecht)",
+  measure: "Anfang anklicken, Ende anklicken (Umschalt: waagerecht/senkrecht) · Esc bricht ab",
   area: "Eckpunkte klicken · Doppelklick oder Enter schließt · Rücktaste: Punkt zurück · Esc: abbrechen",
-  calibrate: "Bekannte Strecke ziehen, dann echte Länge eingeben",
+  calibrate: "Anfang und Ende einer bekannten Strecke anklicken, dann echte Länge eingeben",
 };
 
-/** Werkzeuge zum Kommentieren (öffnen das Register „Kommentieren“) */
+/** Werkzeuge zum Bearbeiten (öffnen das Register „Bearbeiten“) */
 export const COMMENT_TOOLS: ToolId[] = ["textedit", "text", "note", "highlight", "ink", "marker", "line", "arrow", "rect", "ellipse", "cloud", "check", "cross", "stamp", "signature", "image"];
 
 export interface Props {
@@ -48,8 +48,15 @@ export interface Props {
   font: FontFamily;
   fill: string | null;
   highlight: string;
+  /** Prüfzeichen haben ihre eigene, gemerkte Farbe (Haken grün, Kreuz rot) */
+  check: string;
+  cross: string;
   stamp: { text: string; sub: string; color: string };
 }
+
+/** Welche gemerkte Farbe zu einer Werkzeug- bzw. Anmerkungsart gehört */
+export type ColorKey = "color" | "highlight" | "check" | "cross";
+export const colorKeyOf = (type: string): ColorKey => (type === "highlight" || type === "check" || type === "cross" ? type : "color");
 
 type Drag =
   | { kind: "pan"; x: number; y: number; sl: number; st: number }
@@ -68,6 +75,8 @@ export class Tools {
     font: "sans",
     fill: null,
     highlight: "#ffe066",
+    check: "#2b8a3e",
+    cross: "#e03131",
     stamp: { text: "GEPRÜFT", sub: "", color: "#2b8a3e" },
   };
   selection: { pageId: string; id: string } | null = null;
@@ -76,6 +85,8 @@ export class Tools {
   pending: { dataUrl: string; w: number; h: number } | null = null;
   private drag: Drag | null = null;
   private areaPts: { pageId: string; pts: Pt[] } | null = null;
+  /** Messen/Kalibrieren: Anfang ist geklickt, der nächste Klick setzt das Ende */
+  private twoClick: { pv: PageView; start: Pt } | null = null;
   private spaceDown = false;
   private editor: HTMLTextAreaElement | null = null;
 
@@ -116,6 +127,7 @@ export class Tools {
     this.commitEditor();
     this.tool = t;
     this.areaPts = null;
+    this.twoClick = null;
     this.draft = null;
     if (t !== "select") this.selection = null;
     this.viewer.scroller.dataset.tool = t;
@@ -152,11 +164,12 @@ export class Tools {
   /** Farbe/Stärke/Schrift auf die gewählte Anmerkung übertragen */
   applyProps(which: "color" | "width" | "font" | "fill") {
     this.saveProps();
+    if (which === "color" && this.editor) this.editorColor?.(this.props[colorKeyOf(this.tool)]);
     const a = this.selected();
     if (!a || !this.selection) return;
     const p = this.props;
     let n: Annot = a;
-    if (which === "color" && "color" in a) n = { ...a, color: a.type === "highlight" ? p.highlight : p.color } as Annot;
+    if (which === "color" && "color" in a) n = { ...a, color: p[colorKeyOf(a.type)] } as Annot;
     if (which === "width" && "width" in a) n = { ...a, width: p.width } as Annot;
     if (which === "font" && (a.type === "text" || a.type === "textedit")) n = { ...a, size: p.fontSize, font: p.font };
     if (which === "fill" && (a.type === "rect" || a.type === "ellipse")) n = { ...a, fill: p.fill ?? undefined };
@@ -233,6 +246,26 @@ export class Tools {
         this.setDraft(pv.ref.id, { id: "draft", type: "area", points: [...pts], color: this.props.color });
         return;
       }
+      case "measure":
+      case "calibrate": {
+        // Klick – Klick: erster Klick Anfang, zweiter Klick Ende
+        e.preventDefault();
+        const t = this.twoClick;
+        if (!t || t.pv.ref.id !== pv.ref.id) {
+          this.twoClick = { pv, start: pdf };
+          return;
+        }
+        this.twoClick = null;
+        const end = e.shiftKey ? snap(t.start, pdf) : pdf;
+        this.clearDraft();
+        if (dist(t.start, end) * this.viewer.scale < 4) return;
+        if (this.tool === "calibrate") void this.calibrate(pv, t.start, end);
+        else {
+          const a = this.build("measure", pv, t.start, end, []);
+          if (a) this.commitNew(pv.ref.id, { ...a, id: uid("a") });
+        }
+        return;
+      }
       default:
         e.preventDefault();
         this.drag = { kind: "draw", pv, start: pdf, tool: this.tool, points: [pdf] };
@@ -243,6 +276,15 @@ export class Tools {
   private move(e: PointerEvent) {
     const d = this.drag;
     if (!d) {
+      if (this.twoClick) {
+        const { pv, start } = this.twoClick;
+        const r = pv.el.getBoundingClientRect();
+        let p = pv.vp.toPdf({ x: e.clientX - r.left, y: e.clientY - r.top });
+        if (e.shiftKey) p = snap(start, p);
+        const a = this.build(this.tool, pv, start, p, []);
+        if (a) this.setDraft(pv.ref.id, a);
+        return;
+      }
       if (this.tool === "area" && this.areaPts) {
         const pv = this.viewer.pageView(this.areaPts.pageId);
         if (!pv) return;
@@ -272,7 +314,7 @@ export class Tools {
       return;
     }
     // Zeichnen
-    if (e.shiftKey && ["line", "arrow", "measure", "calibrate"].includes(d.tool)) p = snap(d.start, p);
+    if (e.shiftKey && ["line", "arrow"].includes(d.tool)) p = snap(d.start, p);
     if (d.tool === "ink" || d.tool === "marker") {
       const last = d.points[d.points.length - 1];
       if (dist(last, p) * this.viewer.scale >= 1.5) d.points.push(p);
@@ -316,11 +358,6 @@ export class Tools {
     }
     if (!dragged && d.tool !== "ink" && d.tool !== "marker") {
       this.viewer.redrawAnnots(d.pv.ref.id);
-      return;
-    }
-    if (d.tool === "calibrate") {
-      this.viewer.redrawAnnots(d.pv.ref.id);
-      void this.calibrate(d.pv, d.start, end);
       return;
     }
     if (draft) this.commitNew(d.pv.ref.id, { ...draft, id: uid("a") });
@@ -385,6 +422,11 @@ export class Tools {
 
   /** Tastatur aus main.ts */
   key(e: KeyboardEvent): boolean {
+    if (this.twoClick && e.key === "Escape") {
+      this.twoClick = null;
+      this.clearDraft();
+      return true;
+    }
     if (this.tool === "area" && this.areaPts) {
       if (e.key === "Enter") return this.finishArea(), true;
       if (e.key === "Escape") {
@@ -481,11 +523,12 @@ export class Tools {
       case "cross": {
         // per Klick in fester Bildschirmgröße, per Ziehen so groß wie gezogen
         const rect = click ? this.screenRect(pv, a, tool === "check" ? 23 : 20, tool === "check" ? 18 : 20) : normRect(a, b);
-        return { id, type: tool, rect, color: p.color, width: p.width, angle };
+        return { id, type: tool, rect, color: p[tool], width: p.width, angle };
       }
       case "line":
       case "arrow":
-        return { id, type: tool, a, b, color: p.color, width: p.width };
+        // Spitze dort, wo man zu ziehen beginnt (Spitze liegt im Datenmodell bei b)
+        return tool === "arrow" ? { id, type: tool, a: b, b: a, color: p.color, width: p.width } : { id, type: tool, a, b, color: p.color, width: p.width };
       case "rect":
       case "ellipse":
         return { id, type: tool, rect: normRect(a, b), color: p.color, width: p.width, fill: p.fill ?? undefined };
@@ -571,7 +614,33 @@ export class Tools {
     const tol = 2 / this.viewer.scale;
     const run = runs.find((r) => p.x >= r.bbox[0] - tol && p.x <= r.bbox[2] + tol && p.y >= r.bbox[1] - tol && p.y <= r.bbox[3] + tol);
     if (run) this.startTextEdit(pv, run);
-    else toast("Hier ist kein Text. Gescannte Seiten zuerst mit Texterkennung bearbeiten.", "info");
+    else if (!this.ocrEditAt(pv, p, tol)) toast("Hier ist kein Text. Gescannte Seiten zuerst mit Texterkennung bearbeiten.", "info");
+  }
+
+  /** Gescannte Seite: erkannte Zeile unter dem Punkt weiß abdecken und neu schreiben (die Seite selbst ist ein Bild) */
+  private ocrEditAt(pv: PageView, p: Pt, tol: number): boolean {
+    const words = this.session.annotsOf(pv.ref.id).flatMap((a) => (a.type === "ocr" ? a.words : []));
+    const inside = (r: Rect) => p.x >= r.x - tol && p.x <= r.x + r.w + tol && p.y >= r.y - tol && p.y <= r.y + r.h + tol;
+    const hit = words.find((w) => inside(w.rect));
+    if (!hit) return false;
+    // dieselbe Zeile: senkrecht überwiegend überlappend, waagerecht ohne große Lücke zum Nachbarn
+    const h = hit.rect.h;
+    const sameLine = words
+      .filter((w) => Math.min(w.rect.y + w.rect.h, hit.rect.y + h) - Math.max(w.rect.y, hit.rect.y) > 0.5 * Math.min(w.rect.h, h))
+      .sort((a, b) => a.rect.x - b.rect.x);
+    const i = sameLine.indexOf(hit);
+    let lo = i, hi = i;
+    while (lo > 0 && sameLine[lo].rect.x - (sameLine[lo - 1].rect.x + sameLine[lo - 1].rect.w) < 1.5 * h) lo--;
+    while (hi < sameLine.length - 1 && sameLine[hi + 1].rect.x - (sameLine[hi].rect.x + sameLine[hi].rect.w) < 1.5 * h) hi++;
+    const line = sameLine.slice(lo, hi + 1);
+    const x0 = Math.min(...line.map((w) => w.rect.x)), y0 = Math.min(...line.map((w) => w.rect.y));
+    const x1 = Math.max(...line.map((w) => w.rect.x + w.rect.w)), y1 = Math.max(...line.map((w) => w.rect.y + w.rect.h));
+    const pad = (y1 - y0) * 0.12;
+    const cover = { x: x0 - pad, y: y0 - pad, w: x1 - x0 + 2 * pad, h: y1 - y0 + 2 * pad };
+    // Grundlinie etwa ein Fünftel über der Unterkante, Schrift so hoch wie die erkannten Buchstaben
+    const size = Math.round((y1 - y0) * 0.85 * 10) / 10;
+    this.openTextEditor(pv, p, undefined, { type: "text", pos: { x: x0, y: y0 + (y1 - y0) * 0.22 }, text: line.map((w) => w.text).join(" "), size, color: "#000000", angle: 0, font: "sans", cover });
+    return true;
   }
 
   /** nach dem Ändern melden, welche Schrift verwendet wurde */
@@ -590,7 +659,12 @@ export class Tools {
   }
 
   // ---- Text-Eingabefelder direkt auf der Seite ----
-  private openEditor(pv: PageView, view: Pt, opts: { value: string; px: number; family: string; color: string; bold?: boolean; rotate: number; minWidth: number; single: boolean }, done: (v: string | null) => void) {
+  /** Farbe, die während der Eingabe gewählt wird, gleich in den offenen Editor übernehmen */
+  private editorColor: ((c: string) => void) | null = null;
+
+  /** Eingabefeld auf der Seite: Enter = neue Zeile, Strg+Enter oder Klick daneben übernimmt, Esc bricht ab.
+   *  done bekommt den Text und die zuletzt gewählte Farbe. */
+  private openEditor(pv: PageView, view: Pt, opts: { value: string; px: number; family: string; color: string; bold?: boolean; rotate: number; minWidth: number }, done: (v: string | null, color: string) => void) {
     this.commitEditor();
     const t = document.createElement("textarea");
     t.className = "inline-editor";
@@ -614,18 +688,24 @@ export class Tools {
       t.style.width = `${Math.max(opts.minWidth, t.scrollWidth + 8)}px`;
     };
     let finished = false;
+    let color = opts.color;
+    this.editorColor = (c) => {
+      color = c;
+      t.style.color = c;
+    };
     const finish = (v: string | null) => {
       if (finished) return;
       finished = true;
       this.editor = null;
+      this.editorColor = null;
       t.remove();
-      done(v);
+      done(v, color);
     };
     t.addEventListener("input", fit);
     t.addEventListener("keydown", (e) => {
       e.stopPropagation();
       if (e.key === "Escape") finish(null);
-      else if (e.key === "Enter" && (opts.single ? !e.shiftKey : e.ctrlKey)) {
+      else if (e.key === "Enter" && e.ctrlKey) {
         e.preventDefault();
         finish(t.value);
       }
@@ -646,34 +726,36 @@ export class Tools {
     if (t?._finish) t._finish(t.value);
   }
 
-  private openTextEditor(pv: PageView, at: Pt, existing?: Extract<Annot, { type: "text" }>) {
+  /** Textfeld schreiben. existing: vorhandenes ändern; preset: neues mit Vorgaben (Text, Größe, Lage, Abdeckung) */
+  private openTextEditor(pv: PageView, at: Pt, existing?: Extract<Annot, { type: "text" }>, preset?: Omit<Extract<Annot, { type: "text" }>, "id">) {
     const p = this.props;
-    const size = existing?.size ?? p.fontSize;
-    const font = existing?.font ?? p.font;
-    const color = existing?.color ?? p.color;
-    const angle = existing?.angle ?? pv.vp.screenRightAngle;
+    const from = existing ?? preset;
+    const size = from?.size ?? p.fontSize;
+    const font = from?.font ?? p.font;
+    const color = from?.color ?? p.color;
+    const angle = from?.angle ?? pv.vp.screenRightAngle;
     // Eingabefeld beginnt oben, Anmerkung speichert die Grundlinie
-    let base = existing ? existing.pos : at;
+    let base = from ? from.pos : at;
     const rot = pv.vp.viewAngle(angle);
     const rad = (rot * Math.PI) / 180;
     const bv = pv.vp.toView(base);
     const asc = size * this.viewer.scale * 0.92;
     const topLeft = { x: bv.x + Math.sin(rad) * asc, y: bv.y - Math.cos(rad) * asc };
-    if (!existing) {
+    if (!from) {
       // Klickpunkt = Oberkante: Grundlinie eine Zeile tiefer
       const tl = pv.vp.toView(at);
       base = pv.vp.toPdf({ x: tl.x - Math.sin(rad) * asc, y: tl.y + Math.cos(rad) * asc });
       Object.assign(topLeft, tl);
     }
-    if (existing) this.setDraft(pv.ref.id, { ...existing, id: "draft", text: "" }, existing.id);
-    this.openEditor(pv, topLeft, { value: existing?.text ?? "", px: size * this.viewer.scale, family: FONT_CSS[font], color, rotate: rot, minWidth: 60, single: false }, (v) => {
+    if (from) this.setDraft(pv.ref.id, { ...from, id: "draft", text: "" }, existing?.id);
+    this.openEditor(pv, topLeft, { value: from?.text ?? "", px: size * this.viewer.scale, family: FONT_CSS[font], color, rotate: rot, minWidth: 60 }, (v, c) => {
       this.clearDraft();
       if (v === null) return;
       if (existing) {
         if (!v.trim()) this.session.removeAnnot(pv.ref.id, existing.id);
-        else this.session.replaceAnnot(pv.ref.id, { ...existing, text: v });
-      } else if (v.trim()) {
-        this.commitNew(pv.ref.id, { id: uid("a"), type: "text", pos: base, text: v, size, color, angle, font });
+        else this.session.replaceAnnot(pv.ref.id, { ...existing, text: v, color: c });
+      } else if (v.trim() && !(preset && v === preset.text && c === preset.color)) {
+        this.commitNew(pv.ref.id, { id: uid("a"), type: "text", pos: base, text: v, size, color: c, angle, font, ...(preset?.cover ? { cover: preset.cover } : {}) });
       }
     });
   }
@@ -690,7 +772,6 @@ export class Tools {
       start: run.start,
       count: run.count,
       size: Math.round(run.size * 10) / 10,
-      color: "#000000",
       angle: Math.round(run.angle / 90) * 90 % 360,
       font: run.mono ? "mono" : run.serif ? "serif" : "sans",
       bold: run.bold,
@@ -703,17 +784,20 @@ export class Tools {
     this.setDraft(pv.ref.id, { ...a, id: "draft", text: "" }, isNew ? undefined : a.id);
     const r = pv.vp.rectToView(a.rect);
     const rot = pv.vp.viewAngle(a.angle);
-    this.openEditor(pv, { x: r.x, y: r.y }, { value: a.text, px: a.size * this.viewer.scale, family: family ?? FONT_CSS[a.font], color: a.color, bold: a.bold, rotate: rot % 180 === 0 ? rot : 0, minWidth: r.w, single: true }, (v) => {
+    this.openEditor(pv, { x: r.x, y: r.y }, { value: a.text, px: a.size * this.viewer.scale, family: family ?? FONT_CSS[a.font], color: a.color ?? "#000000", bold: a.bold, rotate: rot % 180 === 0 ? rot : 0, minWidth: r.w }, (v, c) => {
       this.clearDraft();
       if (v === null) return;
+      // Farbe nur, wenn während der Eingabe eine gewählt wurde (sonst bleibt die des Originals)
+      const color = c !== (a.color ?? "#000000") ? c : a.color;
+      const next: typeof a = { ...a, text: v, ...(color ? { color } : {}) };
       if (isNew) {
-        if (v === a.original) return;
-        this.session.addAnnot(pv.ref.id, { ...a, text: v });
-      } else if (v === a.original) {
+        if (v === a.original && !color) return;
+        this.session.addAnnot(pv.ref.id, next);
+      } else if (v === a.original && !color) {
         this.session.removeAnnot(pv.ref.id, a.id); // zurück zum Original
         return;
-      } else if (v !== a.text) {
-        this.session.replaceAnnot(pv.ref.id, { ...a, text: v });
+      } else if (v !== a.text || color !== a.color) {
+        this.session.replaceAnnot(pv.ref.id, next);
       } else return;
       void this.reportFont(a.id);
     });

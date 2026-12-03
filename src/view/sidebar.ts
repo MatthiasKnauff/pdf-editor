@@ -16,6 +16,8 @@ export interface SidebarHooks {
   showAnnot(pageId: string, a: Annot): void;
   saveAttachment(i: number): void;
   openAttachment(i: number): void;
+  /** Breite wurde gezogen (Vorschaubilder neu zeichnen) */
+  resized(): void;
 }
 
 const TYPE_ICON: Partial<Record<Annot["type"], IconName>> = {
@@ -27,6 +29,8 @@ const TYPE_LABEL: Partial<Record<Annot["type"], string>> = {
   strike: "Durchstreichung", text: "Textfeld", note: "Kommentar", image: "Bild/Unterschrift", stamp: "Stempel", textedit: "Textänderung",
   measure: "Länge", area: "Fläche",
 };
+
+const LAYOUT = "pdfeditor.sidebar";
 
 export class Sidebar {
   readonly el: HTMLElement;
@@ -57,13 +61,61 @@ export class Sidebar {
       this.panels.set(id, panel);
     }
     this.pagesHost = this.panels.get("pages")!;
-    this.el = el("div", { class: "sidebar" }, tabRow, host);
+    // Breite am rechten Rand ziehen
+    const grip = el("div", { class: "side-grip", title: "Breite ziehen" });
+    grip.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      grip.setPointerCapture(e.pointerId);
+      const x0 = e.clientX, w0 = this.width;
+      const move = (m: PointerEvent) => this.setWidth(w0 + m.clientX - x0);
+      const up = () => {
+        grip.removeEventListener("pointermove", move);
+        grip.removeEventListener("pointerup", up);
+        this.saveLayout();
+        this.hooks.resized();
+      };
+      grip.addEventListener("pointermove", move);
+      grip.addEventListener("pointerup", up);
+    });
+    this.el = el("div", { class: "sidebar" }, tabRow, host, grip);
     // Inhalte erst beim ersten refresh(): beim Programmstart gibt es noch kein Dokument
     this.tabs.get("pages")!.classList.add("on");
     this.pagesHost.classList.add("active");
+    try {
+      const l = JSON.parse(localStorage.getItem(LAYOUT) ?? "{}") as { width?: number; collapsed?: boolean };
+      if (l.width) this.width = l.width;
+      this.collapsed = !!l.collapsed;
+    } catch {
+      /* Vorgabe */
+    }
+    this.setWidth(this.width);
+    this.el.classList.toggle("collapsed", this.collapsed);
+  }
+
+  /** Breite des Inhaltsbereichs (ohne die Symbolleiste) */
+  private width = 190;
+  /** nur die Symbolleiste zeigen */
+  private collapsed = false;
+
+  private setWidth(w: number) {
+    this.width = Math.round(Math.max(150, Math.min(600, w)));
+    this.el.style.setProperty("--side-w", `${this.width}px`);
+    this.el.style.setProperty("--thumb-w", `${this.width - 78}px`);
+  }
+
+  private saveLayout() {
+    try {
+      localStorage.setItem(LAYOUT, JSON.stringify({ width: this.width, collapsed: this.collapsed }));
+    } catch {
+      /* egal */
+    }
   }
 
   show(id: SidePanel) {
+    // Klick auf das offene Register klappt den Bereich zu, jeder Klick sonst öffnet ihn
+    this.collapsed = id === this.active && !this.collapsed;
+    this.el.classList.toggle("collapsed", this.collapsed);
+    this.saveLayout();
     this.active = id;
     for (const [k, b] of this.tabs) b.classList.toggle("on", k === id);
     for (const [k, p] of this.panels) p.classList.toggle("active", k === id);

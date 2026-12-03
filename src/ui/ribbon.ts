@@ -28,7 +28,8 @@ export interface RibbonTab {
 
 export class Ribbon {
   readonly el: HTMLElement;
-  private buttons = new Map<string, HTMLButtonElement>();
+  /** je Funktion alle Knöpfe – dieselbe Funktion darf in mehreren Registern stehen */
+  private buttons = new Map<string, HTMLButtonElement[]>();
   private tabButtons = new Map<string, HTMLButtonElement>();
   private panels = new Map<string, HTMLElement>();
   active = "";
@@ -56,9 +57,9 @@ export class Ribbon {
             continue;
           }
           const b = el("button", { class: it.big ? "rb big" : "rb", title: it.title ?? it.label, "data-id": it.id });
-          b.append(icon(it.icon, it.big ? 26 : 18), el("span", {}, it.label));
+          b.append(icon(it.icon, it.big ? 22 : 18), el("span", {}, it.label));
           b.addEventListener("click", () => it.run());
-          this.buttons.set(it.id, b);
+          this.buttons.set(it.id, [...(this.buttons.get(it.id) ?? []), b]);
           items.append(b);
         }
         panel.append(el("div", { class: "group" }, items, el("div", { class: "group-label" }, g.label)));
@@ -77,11 +78,10 @@ export class Ribbon {
   }
 
   setActive(id: string, on: boolean) {
-    this.buttons.get(id)?.classList.toggle("on", on);
+    for (const b of this.buttons.get(id) ?? []) b.classList.toggle("on", on);
   }
 
   setEnabled(id: string, on: boolean) {
-    const b = this.buttons.get(id);
-    if (b) b.disabled = !on;
+    for (const b of this.buttons.get(id) ?? []) b.disabled = !on;
   }
 }

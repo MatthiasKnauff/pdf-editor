@@ -76,7 +76,7 @@ import link from "tabler-svg/plug-connected.svg?raw";
 const ICONS = { cloud, marker, link, cross: close, edit, arrowLeft, info, folderOpen, settings, help, about, lock, refresh, fileText, copy, clipboard, bookmark, messages, layers, paperclip, underline, strike, eye, eyeOff, chevronRight, open, save, saveAs, print, undo, redo, select, hand, zoomIn, zoomOut, fitWidth, fitPage, search, textEdit, text, note, highlight, ink, line, arrow, rect, ellipse, stamp, signature, image, scale, measure, area, compare, rotateLeft, rotateRight, trash, blank, insert, extract, split, ocr, forms, reset, close, up, down, check, upload, download, calibrate, files };
 export type IconName = keyof typeof ICONS;
 
-// Farben je Funktionsgruppe (wie Office): Datei blau, Kommentieren bunt, Plan petrol, Löschen rot …
+// Farben je Funktionsgruppe (wie Office): Datei blau, Bearbeiten bunt, Plan petrol, Löschen rot …
 const BLUE = "#2b6cd6", TEAL = "#0e8a7e", RED = "#d64541", AMBER = "#d98a00", PURPLE = "#7a4fd0", GREEN = "#2e9655", ORANGE = "#e06a1b", SLATE = "#55606e";
 const COLORS: Partial<Record<IconName, string>> = {
   open: AMBER, folderOpen: AMBER, save: BLUE, saveAs: BLUE, print: SLATE, upload: BLUE, download: BLUE, files: BLUE, info: BLUE, fileText: BLUE,

@@ -40,7 +40,10 @@ export interface TextEditReq {
   start: number;
   count: number;
   original: string;
+  /** Zeilenumbrüche ergeben weitere Zeilen darunter */
   text: string;
+  /** gewählte Farbe; ohne: Farbe des Originals */
+  color?: string;
 }
 
 export interface TextEditResult {

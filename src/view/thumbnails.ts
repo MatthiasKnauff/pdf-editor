@@ -12,12 +12,17 @@ export interface ThumbHooks {
   contextMenu(ids: string[], x: number, y: number): void;
 }
 
+/** Datenart beim Ziehen von Seiten (Seiten-IDs als JSON) */
+export const PAGES_TYPE = "application/x-pdf-pages";
+
 export class Thumbnails {
   readonly el: HTMLDivElement;
   selected = new Set<string>();
   private anchor: string | null = null;
   private items = new Map<string, HTMLDivElement>();
   private dropMarker = el("div", { class: "drop-marker" });
+  /** Seitenleiste, aus der gerade Seiten gezogen werden (verschieben in derselben, kopieren in eine andere) */
+  static dragging: Thumbnails | null = null;
 
   constructor(private session: Session, private viewer: Viewer, private hooks: ThumbHooks) {
     this.el = el("div", { class: "thumbs" });
@@ -35,6 +40,12 @@ export class Thumbnails {
     if (ids.length) return ids;
     const cur = pages[this.viewer.currentIndex];
     return cur ? [cur.id] : [];
+  }
+
+  /** Breite der Seitenleiste geändert: Bilder in passender Auflösung neu zeichnen */
+  resized() {
+    this.items.clear();
+    this.rebuild();
   }
 
   rebuild() {
@@ -65,12 +76,12 @@ export class Thumbnails {
     const item = el("div", { class: "thumb", draggable: "true", "data-id": id, "data-key": key }, box, el("div", { class: "num" }));
     // Seitenverhältnis sofort setzen, Bild kommt später
     const vp = this.session.viewport(ref, 1);
-    const w = 112;
-    const h = Math.round((w * vp.height) / vp.width);
-    canvas.width = w * 2;
-    canvas.height = h * 2;
-    canvas.style.width = `${w}px`;
-    canvas.style.height = `${h}px`;
+    // Breite folgt der Seitenleiste (--thumb-w); Bild in doppelter Auflösung der aktuellen Breite
+    const w = 2 * (parseInt(getComputedStyle(this.el).getPropertyValue("--thumb-w"), 10) || 112);
+    canvas.width = w;
+    canvas.height = Math.round((w * vp.height) / vp.width);
+    canvas.style.width = "var(--thumb-w, 112px)";
+    canvas.style.height = "auto";
     const ctx = canvas.getContext("2d")!;
     ctx.fillStyle = "#fff";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -91,10 +102,14 @@ export class Thumbnails {
         this.selected = new Set([id]);
         this.rebuild();
       }
-      e.dataTransfer!.setData("application/x-pdf-pages", JSON.stringify(this.selection()));
-      e.dataTransfer!.effectAllowed = "move";
+      e.dataTransfer!.setData(PAGES_TYPE, JSON.stringify(this.selection()));
+      e.dataTransfer!.effectAllowed = "copyMove"; // verschieben hier, kopieren in ein anderes Register
+      Thumbnails.dragging = this;
     });
-    item.addEventListener("dragend", () => this.dropMarker.remove());
+    item.addEventListener("dragend", () => {
+      Thumbnails.dragging = null;
+      this.dropMarker.remove();
+    });
     return item;
   }
 
@@ -139,9 +154,9 @@ export class Thumbnails {
 
   private dragOver(e: DragEvent) {
     const types = e.dataTransfer?.types ?? [];
-    if (!types.includes("application/x-pdf-pages") && !types.includes("Files")) return;
+    if (!types.includes(PAGES_TYPE) && !types.includes("Files")) return;
     e.preventDefault();
-    e.dataTransfer!.dropEffect = types.includes("Files") ? "copy" : "move";
+    e.dataTransfer!.dropEffect = Thumbnails.dragging === this ? "move" : "copy";
     const idx = this.dropIndex(e);
     const items = [...this.items.values()];
     const ref = items[idx];
@@ -154,7 +169,7 @@ export class Thumbnails {
     e.stopPropagation();
     const idx = this.dropIndex(e);
     this.dropMarker.remove();
-    const raw = e.dataTransfer?.getData("application/x-pdf-pages");
+    const raw = e.dataTransfer?.getData(PAGES_TYPE);
     if (raw) {
       this.hooks.move(JSON.parse(raw) as string[], idx);
       return;

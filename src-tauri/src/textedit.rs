@@ -18,7 +18,20 @@ pub struct TextEdit {
     pub start: i32,
     pub count: i32,
     pub original: String,
+    /// neuer Text; Zeilenumbrüche ergeben weitere Zeilen darunter
     pub text: String,
+    /// gewählte Farbe (#rrggbb) – ohne: Farbe des Originals
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
+fn hex_color(s: &str) -> Option<(u32, u32, u32)> {
+    let h = s.strip_prefix('#')?;
+    if h.len() != 6 {
+        return None;
+    }
+    let v = u32::from_str_radix(h, 16).ok()?;
+    Some((v >> 16, (v >> 8) & 0xff, v & 0xff))
 }
 
 #[derive(Serialize)]
@@ -160,12 +173,17 @@ impl Engine {
             return fail(&e.id);
         }
 
+        // erste Zeile ersetzt das Stück, weitere Zeilen kommen darunter
+        let mut lines = e.text.split('\n').map(|l| l.trim_end_matches('\r'));
+        let first_line = lines.next().unwrap_or_default().to_string();
+        let more: Vec<String> = lines.map(str::to_string).collect();
+
         // Text des ersten Objekts: ganzes Stück ersetzen oder nur den Teil der Zeile
         let single = plan.objects.len() == 1;
         let new_obj_text = if single && plan.obj_text.trim() != e.original.trim() && plan.obj_text.contains(e.original.trim()) {
-            plan.obj_text.replacen(e.original.trim(), &e.text, 1)
+            plan.obj_text.replacen(e.original.trim(), &first_line, 1)
         } else {
-            e.text.clone()
+            first_line
         };
 
         let font = unsafe { b.FPDFTextObj_GetFont(first) };
@@ -186,6 +204,7 @@ impl Engine {
         // a) Originalschrift
         if self.set_text_checked(page, first, &new_obj_text) {
             remove_rest(self);
+            self.finish_edit(doc_id, doc, page, first, &more, e.color.as_deref(), &font_name);
             return EditResult { id: e.id.clone(), how: "original".into(), font: display_name };
         }
 
@@ -246,8 +265,72 @@ impl Engine {
                 }
             }
         }
+        self.finish_edit(doc_id, doc, page, obj, &more, e.color.as_deref(), &font_name);
         let font = if how == "standard" { label } else { label_from_file(&label) };
         EditResult { id: e.id.clone(), how, font }
+    }
+
+    /// Farbe setzen und weitere Zeilen unter das geänderte Textobjekt stellen (gleiche Schrift, Größe, Richtung;
+    /// fehlt der Originalschrift ein Zeichen, die Ersatzschrift wie bei der ersten Zeile)
+    fn finish_edit(&mut self, doc_id: u32, doc: FPDF_DOCUMENT, page: FPDF_PAGE, target: FPDF_PAGEOBJECT, more: &[String], color: Option<&str>, font_name: &str) {
+        let b = self.bindings();
+        let (mut cr, mut cg, mut cb, mut ca) = (0u32, 0u32, 0u32, 255u32);
+        unsafe { b.FPDFPageObj_GetFillColor(target, &mut cr, &mut cg, &mut cb, &mut ca) };
+        if let Some((r, g, bl)) = color.and_then(hex_color) {
+            (cr, cg, cb) = (r, g, bl);
+            unsafe { b.FPDFPageObj_SetFillColor(target, cr, cg, cb, ca) };
+        }
+        if more.is_empty() {
+            return;
+        }
+        let font = unsafe { b.FPDFTextObj_GetFont(target) };
+        let mut size: f32 = 12.0;
+        unsafe { b.FPDFTextObj_GetFontSize(target, &mut size) };
+        let mut m = FS_MATRIX { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 };
+        unsafe { b.FPDFPageObj_GetMatrix(target, &mut m) };
+        let mode = unsafe { b.FPDFTextObj_GetTextRenderMode(target) };
+        let (bold, italic) = fonts::style_from_name(font_name);
+        for (i, line) in more.iter().enumerate() {
+            if line.trim().is_empty() {
+                continue; // Leerzeile: nur Abstand
+            }
+            // Zeilenabstand 1,2 × Schriftgröße entlang der Textrichtung nach unten
+            let dy = 1.2 * size * (i as f32 + 1.0);
+            let lm = FS_MATRIX { e: m.e - m.c * dy, f: m.f - m.d * dy, ..m };
+            let place = |eng: &mut Engine, f: FPDF_FONT| -> Option<FPDF_PAGEOBJECT> {
+                let b = eng.bindings();
+                let o = unsafe { b.FPDFPageObj_CreateTextObj(doc, f, size) };
+                if o.is_null() {
+                    return None;
+                }
+                unsafe {
+                    b.FPDFPageObj_SetMatrix(o, &lm);
+                    b.FPDFPageObj_SetFillColor(o, cr, cg, cb, ca);
+                    if mode >= 0 {
+                        b.FPDFTextObj_SetTextRenderMode(o, mode);
+                    }
+                    b.FPDFPage_InsertObject(page, o);
+                }
+                Some(o)
+            };
+            if !font.is_null() {
+                if let Some(o) = place(self, font) {
+                    if self.set_text_checked(page, o, line) {
+                        continue;
+                    }
+                    unsafe {
+                        if self.bindings().FPDFPage_RemoveObject(page, o) != 0 {
+                            self.bindings().FPDFPageObj_Destroy(o);
+                        }
+                    }
+                }
+            }
+            let (f, _, _) = self.load_font(doc_id, doc, font_name, Kind::Sans, bold, italic);
+            if let Some(o) = (!f.is_null()).then(|| place(self, f)).flatten() {
+                let w = wide(line);
+                unsafe { self.bindings().FPDFText_SetText(o, w.as_ptr()) };
+            }
+        }
     }
 }
 

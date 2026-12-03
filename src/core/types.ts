@@ -55,6 +55,8 @@ export type Annot = AnnotBase &
         color: RGB;
         angle: number; // Laufrichtung im PDF-Raum in Grad
         font: FontFamily;
+        /** weiß abgedeckter Bereich darunter (geänderter Text auf gescannten Seiten) */
+        cover?: Rect;
       }
     | { type: "note"; pos: Pt; text: string; color: RGB }
     | { type: "image"; rect: Rect; dataUrl: string; angle: number }
@@ -69,7 +71,8 @@ export type Annot = AnnotBase &
         start: number;
         count: number;
         size: number;
-        color: RGB;
+        /** gewählte Farbe – ohne: Farbe des Originals */
+        color?: RGB;
         angle: number;
         font: FontFamily;
         bold: boolean;

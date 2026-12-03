@@ -9,7 +9,19 @@ import { el, modal, progress, toast } from "../ui/dialog";
  * `manual`: vom Nutzer angestoßen – dann auch „kein Update“ und Fehler melden.
  * `unsaved`: Namen ungespeicherter Dokumente; vor der Installation muss gespeichert werden.
  */
+let running = false;
+
 export async function checkForUpdates(manual: boolean, unsaved: () => string[]) {
+  if (running) return; // Suche oder Dialog läuft schon (z. B. regelmäßige Suche während der Rückfrage)
+  running = true;
+  try {
+    await check_(manual, unsaved);
+  } finally {
+    running = false;
+  }
+}
+
+async function check_(manual: boolean, unsaved: () => string[]) {
   let update: Update | null;
   try {
     update = await check();

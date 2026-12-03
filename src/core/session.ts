@@ -267,11 +267,11 @@ export class Session {
     for (const ref of this.state.pages) {
       if (ref.src !== src) continue;
       for (const a of this.state.annots[ref.id] ?? []) {
-        if (a.type !== "textedit" || a.text === a.original) continue;
+        if (a.type !== "textedit" || (a.text === a.original && !a.color)) continue;
         const k = `${ref.index}:${a.start}`;
         if (seen.has(k)) continue; // dieselbe Seite doppelt eingefügt
         seen.add(k);
-        out.push({ id: a.id, page: ref.index, start: a.start, count: a.count, original: a.original, text: a.text });
+        out.push({ id: a.id, page: ref.index, start: a.start, count: a.count, original: a.original, text: a.text, ...(a.color ? { color: a.color } : {}) });
       }
     }
     return out.sort((x, y) => x.page - y.page || x.start - y.start);

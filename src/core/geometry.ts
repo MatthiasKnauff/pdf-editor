@@ -123,6 +123,7 @@ export function annotBounds(a: Annot): Rect | null {
         { x: p0.x + dy.x * h, y: p0.y + dy.y * h },
         { x: p0.x + dx.x * w + dy.x * h, y: p0.y + dx.y * w + dy.y * h },
       ];
+      if (a.cover) pts.push({ x: a.cover.x, y: a.cover.y }, { x: a.cover.x + a.cover.w, y: a.cover.y + a.cover.h });
       return boundsOf(pts);
     }
     case "note":
@@ -188,6 +189,7 @@ export function moveAnnot(a: Annot, dx: number, dy: number): Annot {
     case "measure":
       return { ...a, a: mv(a.a, dx, dy), b: mv(a.b, dx, dy) };
     case "text":
+      return { ...a, pos: mv(a.pos, dx, dy), ...(a.cover ? { cover: { ...a.cover, x: a.cover.x + dx, y: a.cover.y + dy } } : {}) };
     case "note":
       return { ...a, pos: mv(a.pos, dx, dy) };
     case "ocr":
@@ -201,19 +203,32 @@ export function moveAnnot(a: Annot, dx: number, dy: number): Annot {
   }
 }
 
-/** Bögen der Änderungswolke um ein Rechteck: [Anfang, Ende, Halbmesser], gleiche Teilung wie im Bauportal */
+/** Bögen der Wolke: [Anfang, Ende, Halbmesser]. Die Bögen sitzen auf einem Oval im Rahmen (wie eine gezeichnete
+ *  Wolke, nicht ein Rechteck mit Wellen), gegen den Uhrzeigersinn, damit sie sich nach außen wölben.
+ *  Bogenzahl nach Umfang: 8 bis 24, bei kleinen Wolken nicht feiner als 14 × Strichstärke. */
 export function cloudArcs(r: Rect, width: number): [Pt, Pt, number][] {
-  const soll = width * 12;
-  const c = [{ x: r.x, y: r.y }, { x: r.x + r.w, y: r.y }, { x: r.x + r.w, y: r.y + r.h }, { x: r.x, y: r.y + r.h }, { x: r.x, y: r.y }];
-  const out: [Pt, Pt, number][] = [];
-  for (let k = 0; k < 4; k++) {
-    const p = c[k], q = c[k + 1], l = Math.hypot(q.x - p.x, q.y - p.y);
-    if (!l) continue;
-    const n = Math.max(1, Math.round(l / soll)), rad = (l / n) * 0.6;
-    for (let i = 0; i < n; i++)
-      out.push([{ x: p.x + ((q.x - p.x) * i) / n, y: p.y + ((q.y - p.y) * i) / n }, { x: p.x + ((q.x - p.x) * (i + 1)) / n, y: p.y + ((q.y - p.y) * (i + 1)) / n }, rad]);
+  const rx = r.w / 2, ry = r.h / 2, cx = r.x + rx, cy = r.y + ry;
+  const umfang = Math.PI * (3 * (rx + ry) - Math.sqrt((3 * rx + ry) * (rx + 3 * ry)));
+  if (!umfang) return [];
+  const n = Math.max(8, Math.min(24, Math.round(umfang / Math.max(width * 14, umfang / 24))));
+  // Punkte in gleichen Abständen auf dem Oval (über die Bogenlänge, nicht über den Winkel)
+  const steps = 720, acc: number[] = [0];
+  const at = (t: number): Pt => ({ x: cx + rx * Math.cos(t), y: cy + ry * Math.sin(t) });
+  for (let i = 1; i <= steps; i++) {
+    const a = at((2 * Math.PI * (i - 1)) / steps), b = at((2 * Math.PI * i) / steps);
+    acc.push(acc[i - 1] + Math.hypot(b.x - a.x, b.y - a.y));
   }
-  return out;
+  const total = acc[steps];
+  const pts: Pt[] = [];
+  for (let k = 0, i = 0; k < n; k++) {
+    const want = (total * k) / n;
+    while (acc[i + 1] < want) i++;
+    pts.push(at((2 * Math.PI * (i + (want - acc[i]) / (acc[i + 1] - acc[i] || 1))) / steps));
+  }
+  return pts.map((p, k) => {
+    const q = pts[(k + 1) % n];
+    return [p, q, Math.hypot(q.x - p.x, q.y - p.y) * 0.56];
+  });
 }
 
 /** Linienzüge von Wolke, Haken und Kreuz im PDF-Raum – dieselben für Anzeige und Datei */

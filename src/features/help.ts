@@ -31,10 +31,10 @@ export const SHORTCUTS: [string, string][] = [
 const sections: [string, string[]][] = [
   ["Erste Schritte", [
     "PDF öffnen: Datei → Öffnen, Strg+O oder Datei ins Fenster ziehen. Mehrere Dateien öffnen sich in eigenen Registern.",
-    "Werkzeuge stehen im Menüband: Start (Ansicht), Kommentieren, Seiten, Plan, Werkzeuge. Rechtsklick öffnet passende Befehle.",
+    "Werkzeuge stehen im Menüband: Start (Ansicht), Bearbeiten, Seiten, Plan, Werkzeuge. Rechtsklick öffnet passende Befehle.",
     "Alles lässt sich mit Strg+Z rückgängig machen. Ein „•“ im Register zeigt ungespeicherte Änderungen.",
   ]],
-  ["Kommentieren", [
+  ["Bearbeiten", [
     "Anmerkungen (Textfeld, Formen, Stempel, Unterschrift, Markierungen) werden als echte PDF-Anmerkungen gespeichert – sie lassen sich in Acrobat und anderen Programmen weiter bearbeiten.",
     "Anmerkungen aus anderen Programmen werden beim Öffnen übernommen und sind hier bearbeitbar.",
     "Markieren, Unterstreichen, Durchstreichen: Text mit der Maus auswählen, dann Rechtsklick.",

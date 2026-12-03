@@ -19,8 +19,8 @@ import { openPath } from "@tauri-apps/plugin-opener";
 import { SCALE_PRESETS, annotBounds, moveAnnot, normRect, scaleFromRatio, uid } from "./core/geometry";
 import { baseName, joinPath, pickFolder, pickPdfs, pickSavePath, pickSavePathAny, readFile, startupFiles, writeFile } from "./core/io";
 import { Viewer } from "./view/viewer";
-import { COMMENT_TOOLS, Tools, TOOL_HINTS, isTyping, type ToolId } from "./view/tools";
-import { Thumbnails } from "./view/thumbnails";
+import { COMMENT_TOOLS, Tools, TOOL_HINTS, colorKeyOf, isTyping, type ToolId } from "./view/tools";
+import { PAGES_TYPE, Thumbnails } from "./view/thumbnails";
 import { setShowFormFields, showFormFields } from "./view/formLayer";
 import { Ribbon, type RibbonTab } from "./ui/ribbon";
 import { icon } from "./ui/icons";
@@ -45,6 +45,7 @@ const tabbar = el("div", { class: "doc-tabs", role: "tablist" });
 document.body.append(app);
 const sidebar = new Sidebar({
   session: () => session,
+  resized: () => docs.forEach((d) => d.thumbs?.resized()),
   goToPage: (i) => viewer.goTo(i),
   showAnnot: (pageId, a) => {
     const i = session.state.pages.findIndex((p) => p.id === pageId);
@@ -108,7 +109,12 @@ function createDoc(): Doc {
   doc.search = new Search(s, v, () => v.redrawAnnots());
   host.append(doc.search.el);
   doc.thumbs = new Thumbnails(s, v, {
-    move: (ids, to) => movePages(ids, to),
+    move: (ids, to) => {
+      // Seiten aus einem anderen Register: dorthin kopieren
+      const from = docs.find((x) => x !== doc && x.session.state.pages.some((p) => ids.includes(p.id)));
+      if (from) void copyPagesFrom(from, ids, to);
+      else movePages(ids, to);
+    },
     dropFiles: (files, to) => void insertFiles(files, to),
     contextMenu: (ids, x, y) => pageMenu(ids, x, y),
   });
@@ -187,6 +193,29 @@ function renderTabs() {
     const t = el("div", { class: "doc-tab" + (d === cur ? " active" : ""), role: "tab", title: d.portal ? d.portal.status.text : d.session.path ?? name }, el("span", { class: "dirty" }, d.session.dirty ? "•" : ""), d.portal ? icon("cloud", 14) : "", el("span", { class: "doc-tab-name" }, name), close);
     if (d.portal && !d.portal.status.ok) t.classList.add("offline");
     t.addEventListener("click", () => activate(d));
+    // Seiten auf ein Register ziehen: kurz darüber halten wechselt hin (Ablegen an einer Stelle der Seitenleiste), Loslassen hängt hinten an
+    let hover = 0;
+    t.addEventListener("dragover", (e) => {
+      if (!e.dataTransfer?.types.includes(PAGES_TYPE) || !d.session.isOpen) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = d === cur ? "move" : "copy";
+      if (!hover && d !== cur) hover = window.setTimeout(() => activate(d), 700);
+    });
+    t.addEventListener("dragleave", () => {
+      clearTimeout(hover);
+      hover = 0;
+    });
+    t.addEventListener("drop", (e) => {
+      clearTimeout(hover);
+      hover = 0;
+      const raw = e.dataTransfer?.getData(PAGES_TYPE);
+      if (!raw || d === cur) return;
+      e.preventDefault();
+      const ids = JSON.parse(raw) as string[];
+      const from = cur;
+      activate(d);
+      void copyPagesFrom(from, ids, d.session.state.pages.length);
+    });
     t.addEventListener("auxclick", (e) => e.button === 1 && void closeDoc(d));
     close.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -248,11 +277,12 @@ const HIGHLIGHTS = ["#ffe066", "#8ce99a", "#74c0fc", "#ffa8a8"];
 function colorPicker() {
   const box = el("div", { class: "props" });
   const swatches = el("div", { class: "swatches" });
-  const isHl = () => tools.tool === "highlight" || tools.selected()?.type === "highlight";
+  // gewählte Anmerkung vor Werkzeug: deren Farbe wird geändert
+  const key = () => colorKeyOf(tools.selected()?.type ?? tools.tool);
   const render = () => {
     swatches.replaceChildren();
-    const list = isHl() ? HIGHLIGHTS : COLORS;
-    const cur = isHl() ? tools.props.highlight : tools.props.color;
+    const list = key() === "highlight" ? HIGHLIGHTS : COLORS;
+    const cur = tools.props[key()];
     for (const c of list) {
       const b = el("button", { class: "swatch" + (c === cur ? " on" : ""), title: c, style: `background:${c}` });
       b.onclick = () => setColor(c);
@@ -263,8 +293,7 @@ function colorPicker() {
     swatches.append(custom);
   };
   const setColor = (c: string) => {
-    if (isHl()) tools.props.highlight = c;
-    else tools.props.color = c;
+    tools.props[key()] = c;
     tools.applyProps("color");
     render();
   };
@@ -381,8 +410,11 @@ const tabs: RibbonTab[] = [
   },
   {
     id: "comment",
-    label: "Kommentieren",
+    label: "Bearbeiten",
     groups: [
+      { label: "Auswahl", items: [
+        { id: "select", label: "Auswählen", icon: "select", big: true, title: "Abgelegte Objekte anklicken, verschieben, löschen (V)", run: T("select") },
+      ] },
       { label: "Text", items: [
         { id: "textedit", label: "Text ändern", icon: "textEdit", big: true, title: "Vorhandenen Text ändern (E)", run: T("textedit") },
         { id: "text", label: "Textfeld", icon: "text", title: "Text schreiben (T)", run: T("text") },
@@ -698,12 +730,25 @@ async function openFiles(files: File[]) {
   }
 }
 
-/** fertiges PDF erzeugen – eine Stelle für Speichern, Extrahieren, Teilen, Exportieren */
-async function buildPdf(state: DocState = session.state, opts: { flatten?: boolean } = {}): Promise<Uint8Array> {
-  if (session.readOnly) throw new ExportError("Dieses PDF ist vom Ersteller gegen Änderungen geschützt. Ansehen und Drucken sind möglich, Speichern nicht.");
-  let bytes = await exportPdf(await session.exportSources(), state, { author: settings().name || undefined, flatten: opts.flatten });
-  if (session.protection) bytes = await protectPdf(bytes, session.protection);
+/** fertiges PDF erzeugen – eine Stelle für Speichern, Extrahieren, Teilen, Exportieren, Kopieren in ein anderes Register.
+ *  `protect: false` nur für Seiten, die in ein anderes Register wandern (dort gilt dessen Schutz). */
+async function buildPdf(state: DocState = session.state, opts: { flatten?: boolean; from?: Session; protect?: boolean } = {}): Promise<Uint8Array> {
+  const s = opts.from ?? session;
+  if (s.readOnly) throw new ExportError("Dieses PDF ist vom Ersteller gegen Änderungen geschützt. Ansehen und Drucken sind möglich, Speichern nicht.");
+  let bytes = await exportPdf(await s.exportSources(), state, { author: settings().name || undefined, flatten: opts.flatten });
+  if (s.protection && opts.protect !== false) bytes = await protectPdf(bytes, s.protection);
   return bytes;
+}
+
+/** Seiten aus einem anderen Register hier einfügen (Kopie mit Anmerkungen und Textänderungen) */
+async function copyPagesFrom(from: Doc, ids: string[], at: number) {
+  const st = from.session.state;
+  try {
+    const bytes = await buildPdf({ ...st, pages: st.pages.filter((p) => ids.includes(p.id)) }, { from: from.session, protect: false });
+    await insertSources([{ bytes, name: from.session.name }], at);
+  } catch (e) {
+    await alertBox("Seiten kopieren", e instanceof ExportError ? e.message : String(e));
+  }
 }
 
 /** true = gespeichert */
@@ -820,7 +865,20 @@ function showBackstage(page?: BackstagePage) {
 async function doPrint() {
   if (!session.isOpen) return;
   tools.commitEditor();
-  await printDocument({ session, currentIndex: viewer.currentIndex, selectedIds: thumbs.selection(), preview: (ref) => viewer.preview(ref) });
+  await printDocument({ session, currentIndex: viewer.currentIndex, selectedIds: thumbs.selection(), preview: (ref) => viewer.preview(ref), visible: visibleArea() });
+}
+
+/** sichtbarer Ausschnitt der aktuellen Seite im PDF-Raum (für „Sichtbaren Bereich drucken“) */
+function visibleArea(): { index: number; rect: Rect } | null {
+  const index = viewer.currentIndex;
+  const ref = session.state.pages[index];
+  const pv = ref && viewer.pageView(ref.id);
+  if (!pv) return null;
+  const p = pv.el.getBoundingClientRect(), s = viewer.scroller.getBoundingClientRect();
+  const x0 = Math.max(p.left, s.left), x1 = Math.min(p.right, s.right), y0 = Math.max(p.top, s.top), y1 = Math.min(p.bottom, s.bottom);
+  if (x1 - x0 < 4 || y1 - y0 < 4) return null;
+  const a = pv.vp.toPdf({ x: x0 - p.left, y: y0 - p.top }), b = pv.vp.toPdf({ x: x1 - p.left, y: y1 - p.top });
+  return { index, rect: normRect(a, b) };
 }
 
 // ---------- Seiten ----------
@@ -1072,8 +1130,9 @@ function reorder(front: boolean) {
 async function annotProperties(pageId: string, a: Annot) {
   const rows: HTMLElement[] = [];
   const get: (() => Partial<Annot>)[] = [];
-  if ("color" in a) {
-    const c = el("input", { type: "color", value: a.color }) as HTMLInputElement;
+  // bei „Text ändern“ ohne gewählte Farbe gilt die des Originals (schwarz angezeigt)
+  if ("color" in a || a.type === "textedit") {
+    const c = el("input", { type: "color", value: (a as { color?: string }).color ?? "#000000" }) as HTMLInputElement;
     rows.push(el("label", { class: "bs-prop" }, el("span", {}, "Farbe"), c));
     get.push(() => ({ color: c.value }) as Partial<Annot>);
   }
@@ -1363,7 +1422,9 @@ void (async () => {
   }
   const paths = await startupFiles().catch(() => [] as string[]);
   if (paths.length) await openPaths(paths);
+  // nach Updates suchen: beim Start und danach alle 4 Stunden, solange das Programm läuft
   if (settings().autoUpdate) void checkForUpdates(false);
+  setInterval(() => settings().autoUpdate && void checkForUpdates(false), 4 * 3600_000);
   // automatische Sicherung: jede Minute prüfen, ob eine fällig ist
   setInterval(() => docs.forEach((d) => void backup(d)), 60_000);
 })();

@@ -38,6 +38,9 @@ pub struct PrintJob {
     pub scale: String,
     /// Papier-ID oder 0 = Einstellung des Druckers
     pub paper: i16,
+    /// "auto" (je Seite) | "portrait" | "landscape"
+    #[serde(default)]
+    pub orientation: String,
     pub gray: bool,
 }
 
@@ -272,10 +275,15 @@ mod win {
                 let mut failed: Option<String> = None;
                 for (k, &index) in job.pages.iter().enumerate() {
                     let size = &sizes[k];
-                    // Hoch-/Querformat je Seite
+                    // Hoch-/Querformat: fest gewählt oder je Seite
                     {
+                        let landscape = match job.orientation.as_str() {
+                            "portrait" => false,
+                            "landscape" => true,
+                            _ => size.w > size.h,
+                        };
                         let d = &mut *(dm.as_mut_ptr() as *mut DEVMODEW);
-                        d.Anonymous1.Anonymous1.dmOrientation = if size.w > size.h { DMORIENT_LANDSCAPE as i16 } else { DMORIENT_PORTRAIT as i16 };
+                        d.Anonymous1.Anonymous1.dmOrientation = if landscape { DMORIENT_LANDSCAPE as i16 } else { DMORIENT_PORTRAIT as i16 };
                     }
                     ResetDCW(dc, dm.as_ptr() as *const DEVMODEW);
                     if StartPage(dc) <= 0 {

@@ -69,13 +69,17 @@ fn falsches_pdf() {
 use crate::textedit::TextEdit;
 
 fn edit_and_reload(file: &str, find: &str, new_text: &str) -> (String, Vec<String>) {
+    edit_and_reload_color(file, find, new_text, None)
+}
+
+fn edit_and_reload_color(file: &str, find: &str, new_text: &str, color: Option<&str>) -> (String, Vec<String>) {
     let e = engine();
     let bytes = fixture(file);
     let info = e.run_blocking(move |en| en.open(bytes, None)).unwrap();
     let doc = info.doc;
     let runs = e.run_blocking(move |en| en.text(doc, 0)).unwrap();
     let r = runs.iter().find(|r| r.text == find).expect("Textstück gefunden");
-    let edit = TextEdit { id: "e1".into(), page: 0, start: r.start, count: r.count, original: r.text.clone(), text: new_text.into() };
+    let edit = TextEdit { id: "e1".into(), page: 0, start: r.start, count: r.count, original: r.text.clone(), text: new_text.into(), color: color.map(str::to_string) };
     let (copy, res) = e
         .run_blocking(move |en| {
             let c = en.clone_doc(doc)?;
@@ -88,6 +92,16 @@ fn edit_and_reload(file: &str, find: &str, new_text: &str) -> (String, Vec<Strin
     let again = e.run_blocking(move |en| en.open(saved, None)).unwrap().doc;
     let texts = e.run_blocking(move |en| en.text(again, 0)).unwrap().into_iter().map(|r| r.text).collect();
     (how, texts)
+}
+
+#[test]
+fn text_aendern_mehrzeilig_und_farbig() {
+    // Enter im Editor: weitere Zeilen werden eigene Textobjekte darunter; die gewählte Farbe gilt für alle Zeilen
+    let (how, texts) = edit_and_reload_color("rotated.pdf", "Hallo Welt", "Hallo Essen\nzweite Zeile\n\ndritte", Some("#c92a2a"));
+    assert_eq!(how, "original");
+    for t in ["Hallo Essen", "zweite Zeile", "dritte"] {
+        assert!(texts.iter().any(|x| x == t), "{t} fehlt: {texts:?}");
+    }
 }
 
 #[test]
@@ -123,7 +137,7 @@ fn ersatzschrift_nur_einmal_eingebettet() {
     let edits: Vec<TextEdit> = runs
         .iter()
         .enumerate()
-        .map(|(i, r)| TextEdit { id: format!("e{i}"), page: 0, start: r.start, count: r.count, original: r.text.clone(), text: format!("{} Qy", r.text) })
+        .map(|(i, r)| TextEdit { id: format!("e{i}"), page: 0, start: r.start, count: r.count, original: r.text.clone(), text: format!("{} Qy", r.text), color: None })
         .collect();
     assert_eq!(edits.len(), 2);
     let size = e

@@ -8,7 +8,7 @@ PDF-Viewer und -Editor für Windows – mit Zusatzfunktionen für Architekten (M
 
 **Ansehen:** schnelle Darstellung mit PDFium (Engine aus Google Chrome), Kacheln für große Pläne, Zoom, Miniaturen, Suche, Text markieren/kopieren, Drucken
 
-**Kommentieren:** Text ändern, Textfeld, Kommentar, Textmarker, Freihand, Linie, Pfeil, Rechteck, Ellipse, Stempel, Unterschrift, Bild
+**Bearbeiten:** Text ändern, Textfeld, Kommentar, Textmarker, Freihand, Linie, Pfeil, Rechteck, Ellipse, Stempel, Unterschrift, Bild
 
 **Seiten:** drehen, löschen, per Drag & Drop umsortieren, leere Seite, Seiten aus anderen PDFs einfügen, zusammenfügen, teilen, extrahieren
 

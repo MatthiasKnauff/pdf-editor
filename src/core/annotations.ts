@@ -140,6 +140,7 @@ export async function paint(doc: PDFDocument, p: Painter, fonts: Fonts, a: Annot
       }
       break;
     case "text": {
+      if (a.cover) p.rect(a.cover, { fill: "#ffffff" });
       const font = await fonts.get(a.font);
       const rad = (a.angle * Math.PI) / 180;
       const down = { x: Math.sin(rad), y: -Math.cos(rad) };
