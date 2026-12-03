@@ -1,0 +1,808 @@
+import "./styles.css";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { Session } from "./core/session";
+import { exportPdf, ExportError } from "./core/exporter";
+import { PasswordRequired } from "./core/engine";
+import type { DocState, PageRef } from "./core/types";
+import { SCALE_PRESETS, scaleFromRatio, uid } from "./core/geometry";
+import { baseName, joinPath, pickFolder, pickPdf, pickPdfs, pickSavePath, readFile, startupFile, writeFile } from "./core/io";
+import { Viewer } from "./view/viewer";
+import { Tools, TOOL_HINTS, isTyping, type ToolId } from "./view/tools";
+import { Thumbnails } from "./view/thumbnails";
+import { setShowFormFields, showFormFields } from "./view/formLayer";
+import { Ribbon, type RibbonTab } from "./ui/ribbon";
+import { icon } from "./ui/icons";
+import { alertBox, choiceBox, confirmBox, el, modal, progress, promptBox, toast } from "./ui/dialog";
+import { Search } from "./features/search";
+import { chooseImage, chooseSignature } from "./features/signature";
+import { runOcr } from "./features/ocr";
+import { comparePlans } from "./features/compare";
+import { printDocument } from "./features/print";
+
+const session = new Session();
+const appWindow = getCurrentWindow();
+const RECENT_KEY = "pdfeditor.recent";
+
+// ---------- Grundgerüst ----------
+const app = el("div", { class: "app" });
+const main = el("div", { class: "main" });
+const side = el("div", { class: "side" });
+const center = el("div", { class: "center" });
+const status = el("div", { class: "status" });
+const welcome = el("div", { class: "welcome" });
+document.body.append(app);
+
+let search: Search;
+const viewer = new Viewer(session, center, {
+  overlay: (pageId) => ({
+    selected: tools?.selection?.pageId === pageId ? tools.selection.id : null,
+    draft: tools?.draft?.pageId === pageId ? tools.draft.annot : null,
+    hidden: tools?.draft?.pageId === pageId ? tools.hiddenId : null,
+    hits: search?.hitsOf(pageId) ?? [],
+    current: search?.current()?.pageId === pageId ? search.current()!.rect : null,
+  }),
+  wantsText: () => tools?.wantsText() ?? true,
+  onPageChange: (i) => {
+    thumbs.markCurrent(i);
+    updateStatus();
+  },
+  onZoom: () => updateStatus(),
+});
+const tools: Tools = new Tools(session, viewer, () => refreshUi());
+search = new Search(session, viewer, () => viewer.redrawAnnots());
+const thumbs = new Thumbnails(session, viewer, {
+  move: (ids, to) => movePages(ids, to),
+  dropFiles: (files, to) => void insertFiles(files, to),
+  contextMenu: (ids, x, y) => pageMenu(ids, x, y),
+});
+side.append(el("div", { class: "side-head" }, "Seiten"), thumbs.el);
+center.append(search.el);
+
+// ---------- Eigenschaften (Farbe, Strich, Schrift) ----------
+const COLORS = ["#e03131", "#1971c2", "#2b8a3e", "#f08c00", "#7048e8", "#000000"];
+const HIGHLIGHTS = ["#ffe066", "#8ce99a", "#74c0fc", "#ffa8a8"];
+
+function colorPicker() {
+  const box = el("div", { class: "props" });
+  const swatches = el("div", { class: "swatches" });
+  const isHl = () => tools.tool === "highlight" || tools.selected()?.type === "highlight";
+  const render = () => {
+    swatches.replaceChildren();
+    const list = isHl() ? HIGHLIGHTS : COLORS;
+    const cur = isHl() ? tools.props.highlight : tools.props.color;
+    for (const c of list) {
+      const b = el("button", { class: "swatch" + (c === cur ? " on" : ""), title: c, style: `background:${c}` });
+      b.onclick = () => setColor(c);
+      swatches.append(b);
+    }
+    const custom = el("input", { type: "color", value: cur, title: "Eigene Farbe" }) as HTMLInputElement;
+    custom.onchange = () => setColor(custom.value);
+    swatches.append(custom);
+  };
+  const setColor = (c: string) => {
+    if (isHl()) tools.props.highlight = c;
+    else tools.props.color = c;
+    tools.applyProps("color");
+    render();
+  };
+  box.append(swatches);
+  (box as any).render = render;
+  render();
+  return box;
+}
+
+function selectBox(label: string, options: [string, string][], get: () => string, set: (v: string) => void, title = label) {
+  const s = el("select", { title }) as HTMLSelectElement;
+  for (const [v, l] of options) s.append(el("option", { value: v }, l));
+  s.value = get();
+  s.onchange = () => set(s.value);
+  (s as any).sync = () => (s.value = get());
+  return el("label", { class: "mini" }, el("span", {}, label), s);
+}
+
+const colorBox = colorPicker();
+const widthBox = selectBox("Stärke", [["0.5", "0,5 pt"], ["1", "1 pt"], ["1.5", "1,5 pt"], ["2", "2 pt"], ["3", "3 pt"], ["5", "5 pt"], ["8", "8 pt"]], () => String(tools.props.width), (v) => {
+  tools.props.width = Number(v);
+  tools.applyProps("width");
+});
+const fillBox = selectBox("Füllung", [["", "keine"], ["#ffffff", "weiß"], ["#fff3bf", "gelb"], ["#e7f5ff", "blau"], ["#ebfbee", "grün"]], () => tools.props.fill ?? "", (v) => {
+  tools.props.fill = v || null;
+  tools.applyProps("fill");
+});
+const sizeBox = selectBox("Größe", [6, 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48, 72].map((n) => [String(n), `${n} pt`] as [string, string]), () => String(tools.props.fontSize), (v) => {
+  tools.props.fontSize = Number(v);
+  tools.applyProps("font");
+});
+const fontBox = selectBox("Schrift", [["sans", "Helvetica/Arial"], ["serif", "Times"], ["mono", "Courier"]], () => tools.props.font, (v) => {
+  tools.props.font = v as "sans" | "serif" | "mono";
+  tools.applyProps("font");
+});
+
+const STAMPS = ["GEPRÜFT", "FREIGEGEBEN", "ENTWURF", "ZUR KENNTNIS", "ABGELEHNT", "KOPIE", "ERLEDIGT", "VORABZUG"];
+const STAMP_COLORS: Record<string, string> = { "GEPRÜFT": "#2b8a3e", FREIGEGEBEN: "#2b8a3e", ERLEDIGT: "#2b8a3e", ABGELEHNT: "#c92a2a", ENTWURF: "#1971c2", VORABZUG: "#1971c2", KOPIE: "#495057", "ZUR KENNTNIS": "#e67700" };
+const stampBox = selectBox("Stempel", [...STAMPS.map((s) => [s, s] as [string, string]), ["*", "Eigener Text …"]], () => (STAMPS.includes(tools.props.stamp.text) ? tools.props.stamp.text : "*"), async (v) => {
+  if (v === "*") {
+    const t = await promptBox("Eigener Stempel", "Stempeltext", tools.props.stamp.text);
+    if (!t) return;
+    tools.props.stamp = { text: t.toUpperCase(), sub: "", color: "#c92a2a" };
+  } else {
+    tools.props.stamp = { text: v, sub: "", color: STAMP_COLORS[v] ?? "#c92a2a" };
+  }
+  tools.saveProps();
+  setTool("stamp");
+});
+
+const scaleSel = el("select", { title: "Maßstab der aktuellen Seite" }) as HTMLSelectElement;
+scaleSel.append(el("option", { value: "" }, "ohne"));
+for (const d of SCALE_PRESETS) scaleSel.append(el("option", { value: String(d) }, `1:${d}`));
+scaleSel.append(el("option", { value: "cal" }, "kalibriert"));
+scaleSel.onchange = async () => {
+  const v = scaleSel.value;
+  if (v === "cal") return setTool("calibrate");
+  const ref = currentRef();
+  if (!ref) return;
+  const all = session.state.pages.length > 1 && (await confirmBox("Maßstab", "Maßstab für alle Seiten übernehmen?", "Alle Seiten", "Nur diese Seite"));
+  session.update((s) => {
+    const scales = { ...s.scales };
+    for (const r of all ? s.pages : [ref]) {
+      if (v) scales[r.id] = scaleFromRatio(Number(v));
+      else delete scales[r.id];
+    }
+    return { ...s, scales };
+  });
+};
+
+// ---------- Menüband ----------
+const T = (id: ToolId) => () => setTool(id);
+const tabs: RibbonTab[] = [
+  {
+    id: "start",
+    label: "Start",
+    groups: [
+      { label: "Datei", items: [
+        { id: "open", label: "Öffnen", icon: "open", big: true, title: "PDF öffnen (Strg+O)", run: () => void openFile() },
+        { id: "save", label: "Speichern", icon: "save", big: true, title: "Speichern (Strg+S)", run: () => void save() },
+        { id: "saveAs", label: "Speichern unter", icon: "saveAs", title: "Speichern unter (Strg+Umschalt+S)", run: () => void save(true) },
+        { id: "print", label: "Drucken", icon: "print", title: "Drucken (Strg+P)", run: () => void doPrint() },
+      ] },
+      { label: "Bearbeiten", items: [
+        { id: "undo", label: "Rückgängig", icon: "undo", title: "Rückgängig (Strg+Z)", run: () => session.undo() },
+        { id: "redo", label: "Wiederholen", icon: "redo", title: "Wiederholen (Strg+Y)", run: () => session.redo() },
+        { id: "select", label: "Auswählen", icon: "select", title: "Auswählen (V)", run: T("select") },
+        { id: "hand", label: "Verschieben", icon: "hand", title: "Ansicht verschieben (H oder Leertaste)", run: T("hand") },
+      ] },
+      { label: "Ansicht", items: [
+        { id: "zoomOut", label: "Kleiner", icon: "zoomOut", title: "Verkleinern (Strg+−)", run: () => zoomStep(-1) },
+        { id: "zoomIn", label: "Größer", icon: "zoomIn", title: "Vergrößern (Strg++)", run: () => zoomStep(1) },
+        { id: "fitWidth", label: "Seitenbreite", icon: "fitWidth", run: () => viewer.fitWidth() },
+        { id: "fitPage", label: "Ganze Seite", icon: "fitPage", title: "Ganze Seite (Strg+0)", run: () => viewer.fitPage() },
+      ] },
+      { label: "Suchen", items: [
+        { id: "search", label: "Suchen", icon: "search", big: true, title: "Im Text suchen (Strg+F)", run: () => search.show() },
+      ] },
+    ],
+  },
+  {
+    id: "comment",
+    label: "Kommentieren",
+    groups: [
+      { label: "Text", items: [
+        { id: "textedit", label: "Text ändern", icon: "textEdit", big: true, title: "Vorhandenen Text ändern (E)", run: T("textedit") },
+        { id: "text", label: "Textfeld", icon: "text", title: "Text schreiben (T)", run: T("text") },
+        { id: "note", label: "Kommentar", icon: "note", title: "Kommentar (Notiz) setzen", run: T("note") },
+        { id: "highlight", label: "Markieren", icon: "highlight", title: "Textmarker", run: T("highlight") },
+      ] },
+      { label: "Zeichnen", items: [
+        { id: "ink", label: "Freihand", icon: "ink", run: T("ink") },
+        { id: "line", label: "Linie", icon: "line", run: T("line") },
+        { id: "arrow", label: "Pfeil", icon: "arrow", run: T("arrow") },
+        { id: "rect", label: "Rechteck", icon: "rect", run: T("rect") },
+        { id: "ellipse", label: "Ellipse", icon: "ellipse", run: T("ellipse") },
+      ] },
+      { label: "Einfügen", items: [
+        { id: "stamp", label: "Stempel", icon: "stamp", big: true, run: T("stamp") },
+        { custom: stampBox },
+        { id: "signature", label: "Unterschrift", icon: "signature", big: true, run: () => void startSignature() },
+        { id: "image", label: "Bild", icon: "image", run: () => void startImage() },
+      ] },
+      { label: "Eigenschaften", items: [{ custom: colorBox }, { custom: el("div", { class: "prop-col" }, widthBox, fillBox) }, { custom: el("div", { class: "prop-col" }, sizeBox, fontBox) }] },
+    ],
+  },
+  {
+    id: "pages",
+    label: "Seiten",
+    groups: [
+      { label: "Drehen", items: [
+        { id: "rotL", label: "Links drehen", icon: "rotateLeft", run: () => rotatePages(thumbs.selection(), -90) },
+        { id: "rotR", label: "Rechts drehen", icon: "rotateRight", run: () => rotatePages(thumbs.selection(), 90) },
+      ] },
+      { label: "Seiten", items: [
+        { id: "del", label: "Löschen", icon: "trash", big: true, title: "Ausgewählte Seiten löschen", run: () => void deletePages(thumbs.selection()) },
+        { id: "blank", label: "Leere Seite", icon: "blank", run: () => insertBlank() },
+        { id: "insert", label: "Aus Datei einfügen", icon: "insert", run: () => void insertFromDialog() },
+      ] },
+      { label: "Aufteilen", items: [
+        { id: "extract", label: "Extrahieren", icon: "extract", big: true, title: "Ausgewählte Seiten als neue PDF speichern", run: () => void extractPages(thumbs.selection()) },
+        { id: "split", label: "Teilen", icon: "split", big: true, title: "Dokument in mehrere PDFs aufteilen", run: () => void splitDocument() },
+        { id: "merge", label: "Zusammenfügen", icon: "files", big: true, title: "Weitere PDFs hinten anhängen", run: () => void insertFromDialog(true) },
+      ] },
+    ],
+  },
+  {
+    id: "plan",
+    label: "Plan",
+    groups: [
+      { label: "Maßstab", items: [{ custom: el("label", { class: "mini wide" }, el("span", {}, "Maßstab der Seite"), scaleSel) }, { id: "calibrate", label: "Kalibrieren", icon: "calibrate", title: "Maßstab über eine bekannte Strecke bestimmen", run: T("calibrate") }] },
+      { label: "Messen", items: [
+        { id: "measure", label: "Länge", icon: "measure", big: true, run: T("measure") },
+        { id: "area", label: "Fläche", icon: "area", big: true, run: T("area") },
+      ] },
+      { label: "Vergleichen", items: [
+        { id: "compare", label: "Planvergleich", icon: "compare", big: true, title: "Aktuelle Seite mit einem anderen Planstand vergleichen", run: () => void comparePlans(session, viewer.currentIndex, insertCompareImage) },
+      ] },
+    ],
+  },
+  {
+    id: "tools",
+    label: "Werkzeuge",
+    groups: [
+      { label: "Texterkennung", items: [
+        { id: "ocr", label: "Texterkennung", icon: "ocr", big: true, title: "Gescannte Seiten durchsuchbar machen (OCR)", run: () => void runOcr(session, viewer.currentIndex) },
+      ] },
+      { label: "Formular", items: [
+        { id: "formHl", label: "Felder hervorheben", icon: "forms", run: () => { setShowFormFields(!showFormFields); viewer.refreshForms(); refreshUi(); } },
+        { id: "formReset", label: "Zurücksetzen", icon: "reset", title: "Alle Formulareingaben verwerfen", run: () => void resetForm() },
+      ] },
+    ],
+  },
+];
+const ribbon = new Ribbon(tabs);
+
+app.append(ribbon.el, main, status);
+main.append(side, center);
+center.append(welcome);
+
+// ---------- Statusleiste ----------
+const pageInput = el("input", { class: "page-input", type: "text", title: "Seite" }) as HTMLInputElement;
+const pageCount = el("span", {});
+const sizeInfo = el("span", { class: "muted" });
+const scaleInfo = el("span", { class: "muted" });
+const hint = el("span", { class: "hint" });
+const zoomLabel = el("button", { class: "zoom-label", title: "Zoom: auf 100 % (Originalgröße)" }, "100 %");
+const zoomSlider = el("input", { type: "range", min: "0", max: "1000", class: "zoom-slider", title: "Zoom" }) as HTMLInputElement;
+status.append(el("span", {}, "Seite "), pageInput, pageCount, sizeInfo, scaleInfo, hint, el("span", { class: "spacer" }), zoomLabel, zoomSlider);
+pageInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    const n = parseInt(pageInput.value, 10);
+    if (n >= 1 && n <= session.state.pages.length) viewer.goTo(n - 1);
+    pageInput.blur();
+  }
+  e.stopPropagation();
+});
+const PX_PER_PT_100 = 96 / 72; // 100 % = Originalgröße
+const sliderToScale = (v: number) => 0.1 * Math.pow(80, v / 1000) * PX_PER_PT_100;
+const scaleToSlider = (s: number) => (1000 * Math.log(s / PX_PER_PT_100 / 0.1)) / Math.log(80);
+zoomSlider.oninput = () => viewer.setZoom(sliderToScale(Number(zoomSlider.value)));
+zoomLabel.onclick = () => viewer.setZoom(PX_PER_PT_100);
+
+function paperName(wmm: number, hmm: number) {
+  const [a, b] = [Math.min(wmm, hmm), Math.max(wmm, hmm)];
+  const sizes: [string, number, number][] = [["A5", 148, 210], ["A4", 210, 297], ["A3", 297, 420], ["A2", 420, 594], ["A1", 594, 841], ["A0", 841, 1189]];
+  const hit = sizes.find(([, w, h]) => Math.abs(w - a) < 3 && Math.abs(h - b) < 3);
+  return hit ? `${hit[0]} · ` : "";
+}
+
+function updateStatus() {
+  const ref = currentRef();
+  const n = session.state.pages.length;
+  pageInput.value = n ? String(viewer.currentIndex + 1) : "";
+  pageCount.textContent = n ? ` von ${n}` : "";
+  if (ref) {
+    const vp = session.viewport(ref, 1);
+    const wmm = (vp.width * 25.4) / 72;
+    const hmm = (vp.height * 25.4) / 72;
+    sizeInfo.textContent = `${paperName(wmm, hmm)}${Math.round(wmm)} × ${Math.round(hmm)} mm`;
+    const sc = session.state.scales[ref.id];
+    scaleInfo.textContent = sc ? `Maßstab ${sc.label}` : "";
+    scaleSel.value = sc ? (sc.label.startsWith("1:") ? sc.label.slice(2) : "cal") : "";
+  } else {
+    sizeInfo.textContent = "";
+    scaleInfo.textContent = "";
+  }
+  zoomLabel.textContent = `${Math.round((viewer.scale / PX_PER_PT_100) * 100)} %`;
+  zoomSlider.value = String(Math.round(scaleToSlider(viewer.scale)));
+  hint.textContent = session.isOpen ? TOOL_HINTS[tools.tool] : "";
+}
+
+function currentRef(): PageRef | undefined {
+  return session.state.pages[viewer.currentIndex];
+}
+
+function zoomStep(dir: number) {
+  const steps = [0.1, 0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.25, 1.5, 2, 3, 4, 6, 8, 12].map((s) => s * PX_PER_PT_100);
+  const cur = viewer.scale;
+  const next = dir > 0 ? steps.find((s) => s > cur * 1.01) : [...steps].reverse().find((s) => s < cur * 0.99);
+  if (next) viewer.setZoom(next);
+}
+
+// ---------- Oberfläche aktualisieren ----------
+function refreshUi() {
+  const open = session.isOpen;
+  app.classList.toggle("empty", !open);
+  for (const id of ["select", "hand", "textedit", "text", "note", "highlight", "ink", "line", "arrow", "rect", "ellipse", "stamp", "signature", "image", "measure", "area", "calibrate"])
+    ribbon.setActive(id, tools.tool === id);
+  ribbon.setActive("formHl", showFormFields);
+  ribbon.setEnabled("undo", session.canUndo);
+  ribbon.setEnabled("redo", session.canRedo);
+  (colorBox as any).render?.();
+  for (const b of [widthBox, fillBox, sizeBox, fontBox]) (b.querySelector("select") as any)?.sync?.();
+  updateStatus();
+  updateTitle();
+}
+
+function updateTitle() {
+  const t = session.isOpen ? `${session.dirty ? "• " : ""}${session.name} – PDF-Editor` : "PDF-Editor";
+  document.title = t;
+  void appWindow.setTitle(t).catch(() => undefined);
+}
+
+function setTool(t: ToolId) {
+  if (!session.isOpen) return;
+  tools.setTool(t);
+  if (["textedit", "text", "note", "highlight", "ink", "line", "arrow", "rect", "ellipse", "stamp", "signature", "image"].includes(t) && ribbon.active !== "comment") ribbon.show("comment");
+}
+
+let lastPages: PageRef[] = [];
+let lastForm: DocState["form"] = {};
+session.on((reason) => {
+  if (reason === "open") {
+    lastPages = session.state.pages;
+    lastForm = session.state.form;
+    viewer.clear();
+    viewer.rebuild();
+    thumbs.selected.clear();
+    thumbs.rebuild();
+    requestAnimationFrame(() => {
+      viewer.fitWidth();
+      viewer.goTo(0);
+    });
+  } else if (reason === "state") {
+    const st = session.state;
+    if (st.pages !== lastPages) {
+      lastPages = st.pages;
+      viewer.rebuild();
+      thumbs.rebuild();
+    }
+    if (st.form !== lastForm) {
+      lastForm = st.form;
+      viewer.refreshForms();
+    }
+    // Auswahl einer gelöschten Anmerkung aufheben
+    if (tools.selection && !tools.selected()) tools.selection = null;
+    viewer.redrawAnnots();
+    if (search.visible && search.hits.length) void search.run();
+  }
+  refreshUi();
+});
+
+// ---------- Öffnen / Speichern ----------
+function recent(): string[] {
+  try {
+    return JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
+  } catch {
+    return [];
+  }
+}
+function addRecent(path: string) {
+  const list = [path, ...recent().filter((p) => p !== path)].slice(0, 10);
+  localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+}
+
+function renderWelcome() {
+  const list = recent();
+  const openBtn = el("button", { class: "btn primary big" }, icon("open", 20), el("span", {}, "PDF öffnen"));
+  openBtn.onclick = () => void openFile();
+  const items = el("div", { class: "recent" });
+  if (list.length) items.append(el("div", { class: "recent-title" }, "Zuletzt geöffnet"));
+  for (const p of list) {
+    const b = el("button", { class: "recent-item", title: p }, icon("fitPage", 16), el("span", {}, baseName(p)), el("span", { class: "muted path" }, p));
+    b.onclick = () => void openFile(p);
+    items.append(b);
+  }
+  welcome.replaceChildren(
+    el("div", { class: "welcome-box" }, el("h1", {}, "PDF-Editor"), el("p", { class: "muted" }, "PDF hierher ziehen oder öffnen"), openBtn, items),
+  );
+}
+
+/** fragt bei ungespeicherten Änderungen; true = weitermachen */
+async function confirmDiscard(): Promise<boolean> {
+  if (!session.dirty) return true;
+  const v = await choiceBox(
+    "Ungespeicherte Änderungen",
+    `„${session.name}“ wurde geändert. Änderungen speichern?`,
+    [
+      { label: "Abbrechen", value: "cancel" },
+      { label: "Nicht speichern", value: "discard" },
+      { label: "Speichern", value: "save", primary: true },
+    ],
+    "cancel",
+  );
+  if (v === "cancel") return false;
+  if (v === "save") return save();
+  return true;
+}
+
+async function loadBytes(bytes: Uint8Array, name: string, path: string | null) {
+  let password: string | undefined;
+  for (;;) {
+    try {
+      tools.setTool("select");
+      search.hide();
+      await session.load(bytes, name, path, password);
+      if (path) addRecent(path);
+      if (password) toast("Geschütztes PDF: Ansehen geht, Speichern von Änderungen nicht.", "info", 5000);
+      return;
+    } catch (e) {
+      if (e instanceof PasswordRequired) {
+        const pw = await promptBox("Passwort", password ? "Falsches Passwort. Bitte erneut eingeben:" : `„${name}“ ist geschützt. Passwort:`, "", { type: "password" });
+        if (pw === null) return;
+        password = pw;
+        continue;
+      }
+      await alertBox("Öffnen fehlgeschlagen", `„${name}“: ${String(e).replace(/^Error: /, "")}`);
+      return;
+    }
+  }
+}
+
+async function openFile(path?: string) {
+  if (!(await confirmDiscard())) return;
+  const p = path ?? (await pickPdf());
+  if (!p) return;
+  try {
+    const bytes = await readFile(p);
+    await loadBytes(bytes, baseName(p), p);
+  } catch (e) {
+    await alertBox("Öffnen fehlgeschlagen", String(e));
+  }
+}
+
+/** true = gespeichert */
+async function save(as = false): Promise<boolean> {
+  if (!session.isOpen) return false;
+  tools.commitEditor();
+  let path = session.path;
+  if (as || !path) {
+    path = await pickSavePath(session.name || "Dokument.pdf");
+    if (!path) return false;
+    if (!path.toLowerCase().endsWith(".pdf")) path += ".pdf";
+  }
+  const prog = progress("Speichern", false);
+  prog.set(0, 1, "PDF wird erstellt …");
+  try {
+    const bytes = await exportPdf(session.sources, session.state);
+    prog.set(1, 2, "Datei wird geschrieben …");
+    await writeFile(path, bytes);
+    session.markSaved(path, baseName(path));
+    addRecent(path);
+    prog.close();
+    toast("Gespeichert");
+    return true;
+  } catch (e) {
+    prog.close();
+    await alertBox("Speichern fehlgeschlagen", e instanceof ExportError ? e.message : String(e).replace(/^Error: /, ""));
+    return false;
+  }
+}
+
+async function doPrint() {
+  if (!session.isOpen) return;
+  tools.commitEditor();
+  await printDocument(session);
+}
+
+// ---------- Seiten ----------
+function movePages(ids: string[], toIndex: number) {
+  session.update((s) => {
+    const moving = s.pages.filter((p) => ids.includes(p.id));
+    const before = s.pages.slice(0, toIndex).filter((p) => !ids.includes(p.id)).length;
+    const rest = s.pages.filter((p) => !ids.includes(p.id));
+    const pages = [...rest.slice(0, before), ...moving, ...rest.slice(before)];
+    if (pages.every((p, i) => p === s.pages[i])) return s;
+    return { ...s, pages };
+  });
+}
+
+function rotatePages(ids: string[], deg: number) {
+  if (!ids.length) return;
+  session.update((s) => ({ ...s, pages: s.pages.map((p) => (ids.includes(p.id) ? { ...p, rot: (((p.rot + deg) % 360) + 360) % 360 } : p)) }));
+}
+
+async function deletePages(ids: string[]) {
+  if (!ids.length) return;
+  if (ids.length >= session.state.pages.length) {
+    toast("Mindestens eine Seite muss bleiben.", "info");
+    return;
+  }
+  if (ids.length > 1 && !(await confirmBox("Seiten löschen", `${ids.length} Seiten löschen?`, "Löschen"))) return;
+  session.update((s) => {
+    const annots = { ...s.annots };
+    const scales = { ...s.scales };
+    for (const id of ids) {
+      delete annots[id];
+      delete scales[id];
+    }
+    return { ...s, pages: s.pages.filter((p) => !ids.includes(p.id)), annots, scales };
+  });
+  thumbs.selected.clear();
+}
+
+function insertBlank() {
+  const ref = currentRef();
+  if (!ref) return;
+  const vp = session.viewport(ref, 1);
+  const blank: PageRef = { id: uid("p"), src: -1, index: 0, rot: 0, size: { w: vp.width, h: vp.height } };
+  const at = viewer.currentIndex + 1;
+  session.update((s) => ({ ...s, pages: [...s.pages.slice(0, at), blank, ...s.pages.slice(at)] }));
+  viewer.goTo(at);
+}
+
+async function addSourceWithPassword(bytes: Uint8Array, name: string): Promise<number | null> {
+  let password: string | undefined;
+  for (;;) {
+    try {
+      return await session.addSource(bytes, name, password);
+    } catch (e) {
+      if (e instanceof PasswordRequired) {
+        const pw = await promptBox("Passwort", `„${name}“ ist geschützt. Passwort:`, "", { type: "password" });
+        if (pw === null) return null;
+        password = pw;
+        continue;
+      }
+      toast(`„${name}“: ${String(e)}`, "error");
+      return null;
+    }
+  }
+}
+
+async function insertSources(list: { bytes: Uint8Array; name: string }[], at: number) {
+  const refs: PageRef[] = [];
+  for (const f of list) {
+    const src = await addSourceWithPassword(f.bytes, f.name);
+    if (src === null) continue;
+    session.sources[src].pages.forEach((_, i) => refs.push({ id: uid("p"), src, index: i, rot: 0 }));
+  }
+  if (!refs.length) return;
+  session.update((s) => ({ ...s, pages: [...s.pages.slice(0, at), ...refs, ...s.pages.slice(at)] }));
+  toast(`${refs.length} Seite(n) eingefügt`);
+}
+
+async function insertFromDialog(atEnd = false) {
+  if (!session.isOpen) return void openFile();
+  const paths = await pickPdfs(atEnd ? "PDFs anhängen" : "Seiten aus PDF einfügen");
+  if (!paths.length) return;
+  const list = await Promise.all(paths.map(async (p) => ({ bytes: await readFile(p), name: baseName(p) })));
+  await insertSources(list, atEnd ? session.state.pages.length : viewer.currentIndex + 1);
+}
+
+async function insertFiles(files: File[], at: number) {
+  const list = await Promise.all(files.map(async (f) => ({ bytes: new Uint8Array(await f.arrayBuffer()), name: f.name })));
+  if (!session.isOpen) {
+    await loadBytes(list[0].bytes, list[0].name, null);
+    if (list.length > 1) await insertSources(list.slice(1), session.state.pages.length);
+    return;
+  }
+  await insertSources(list, at);
+}
+
+function subsetState(ids: string[]): DocState {
+  const s = session.state;
+  return { ...s, pages: s.pages.filter((p) => ids.includes(p.id)) };
+}
+
+async function extractPages(ids: string[]) {
+  if (!ids.length) return;
+  const nums = ids.map((id) => session.state.pages.findIndex((p) => p.id === id) + 1);
+  const base = session.name.replace(/\.pdf$/i, "");
+  const path = await pickSavePath(`${base} S. ${compactRange(nums)}.pdf`);
+  if (!path) return;
+  try {
+    await writeFile(path, await exportPdf(session.sources, subsetState(ids)));
+    toast(`${ids.length} Seite(n) gespeichert`);
+  } catch (e) {
+    await alertBox("Extrahieren fehlgeschlagen", e instanceof ExportError ? e.message : String(e));
+  }
+}
+
+function compactRange(nums: number[]): string {
+  const out: string[] = [];
+  let start = nums[0];
+  let prev = nums[0];
+  for (const n of [...nums.slice(1), NaN]) {
+    if (n === prev + 1) {
+      prev = n;
+      continue;
+    }
+    out.push(start === prev ? `${start}` : `${start}-${prev}`);
+    start = prev = n;
+  }
+  return out.join(",");
+}
+
+async function splitDocument() {
+  const pages = session.state.pages;
+  if (pages.length < 2) return toast("Das Dokument hat nur eine Seite.", "info");
+  const input = el("input", { type: "number", min: "1", max: String(pages.length - 1), value: "1" }) as HTMLInputElement;
+  const ok = await modal({
+    title: "Dokument teilen",
+    body: el("div", {}, el("label", { class: "field" }, el("span", {}, "Seiten pro Datei"), input), el("p", { class: "muted" }, "Die Teile werden in einen Ordner gespeichert, z. B. „Name Teil 1 (S. 1-3).pdf“.")),
+    buttons: [{ label: "Abbrechen", value: false }, { label: "Ordner wählen …", value: true, primary: true }],
+    cancelValue: false,
+  });
+  if (!ok) return;
+  const n = Math.max(1, parseInt(input.value, 10) || 1);
+  const dir = await pickFolder("Zielordner für die Teile");
+  if (!dir) return;
+  const base = session.name.replace(/\.pdf$/i, "");
+  const prog = progress("Teilen");
+  try {
+    const parts = Math.ceil(pages.length / n);
+    for (let i = 0; i < parts; i++) {
+      if (prog.cancelled) break;
+      prog.set(i, parts, `Teil ${i + 1} von ${parts} …`);
+      const ids = pages.slice(i * n, i * n + n).map((p) => p.id);
+      const from = i * n + 1;
+      const to = Math.min(pages.length, i * n + n);
+      const name = `${base} Teil ${i + 1} (S. ${from === to ? from : `${from}-${to}`}).pdf`;
+      await writeFile(joinPath(dir, name), await exportPdf(session.sources, subsetState(ids)));
+    }
+    prog.close();
+    toast(`${parts} Dateien gespeichert`);
+  } catch (e) {
+    prog.close();
+    await alertBox("Teilen fehlgeschlagen", e instanceof ExportError ? e.message : String(e));
+  }
+}
+
+function insertCompareImage(ref: PageRef, dataUrl: string) {
+  const vp = session.viewport(ref, 1);
+  const page: PageRef = { id: uid("p"), src: -1, index: 0, rot: 0, size: { w: vp.width, h: vp.height } };
+  const at = session.state.pages.findIndex((p) => p.id === ref.id) + 1;
+  session.update((s) => ({
+    ...s,
+    pages: [...s.pages.slice(0, at), page, ...s.pages.slice(at)],
+    annots: { ...s.annots, [page.id]: [{ id: uid("a"), type: "image", rect: { x: 0, y: 0, w: vp.width, h: vp.height }, dataUrl, angle: 0 }] },
+  }));
+}
+
+async function resetForm() {
+  if (!Object.keys(session.state.form).length) return toast("Keine Formulareingaben vorhanden.", "info");
+  if (!(await confirmBox("Formular zurücksetzen", "Alle Eingaben im Formular verwerfen?", "Zurücksetzen"))) return;
+  session.update((s) => ({ ...s, form: {} }));
+}
+
+function pageMenu(ids: string[], x: number, y: number) {
+  document.querySelector(".ctx")?.remove();
+  const menu = el("div", { class: "ctx" });
+  const item = (label: string, f: () => void) => {
+    const b = el("button", {}, label);
+    b.onclick = () => {
+      menu.remove();
+      f();
+    };
+    menu.append(b);
+  };
+  item("Rechts drehen", () => rotatePages(ids, 90));
+  item("Links drehen", () => rotatePages(ids, -90));
+  item(ids.length > 1 ? `${ids.length} Seiten extrahieren …` : "Seite extrahieren …", () => void extractPages(ids));
+  item("Leere Seite danach", () => {
+    viewer.goTo(session.state.pages.findIndex((p) => p.id === ids[ids.length - 1]));
+    insertBlank();
+  });
+  item("Seiten aus Datei danach einfügen …", () => {
+    viewer.currentIndex = session.state.pages.findIndex((p) => p.id === ids[ids.length - 1]);
+    void insertFromDialog();
+  });
+  item(ids.length > 1 ? `${ids.length} Seiten löschen` : "Seite löschen", () => void deletePages(ids));
+  menu.style.left = `${x}px`;
+  menu.style.top = `${y}px`;
+  document.body.append(menu);
+  const r = menu.getBoundingClientRect();
+  if (r.bottom > window.innerHeight) menu.style.top = `${window.innerHeight - r.height - 4}px`;
+  setTimeout(() => document.addEventListener("pointerdown", (e) => !menu.contains(e.target as Node) && menu.remove(), { once: true }), 0);
+}
+
+// ---------- Unterschrift / Bild ----------
+async function startSignature() {
+  if (!session.isOpen) return;
+  const img = await chooseSignature();
+  if (!img) return;
+  tools.pending = img;
+  setTool("signature");
+  toast("Klicken, wo die Unterschrift hin soll", "info");
+}
+
+async function startImage() {
+  if (!session.isOpen) return;
+  try {
+    const img = await chooseImage();
+    if (!img) return;
+    tools.pending = img;
+    setTool("image");
+  } catch (e) {
+    toast(String(e), "error");
+  }
+}
+
+// ---------- Tastatur ----------
+window.addEventListener("keydown", (e) => {
+  const ctrl = e.ctrlKey || e.metaKey;
+  const k = e.key.toLowerCase();
+  if (ctrl && k === "o") return e.preventDefault(), void openFile();
+  if (!session.isOpen) return;
+  if (ctrl && k === "s") return e.preventDefault(), void save(e.shiftKey);
+  if (ctrl && k === "p") return e.preventDefault(), void doPrint();
+  if (ctrl && k === "f") return e.preventDefault(), search.show();
+  if (e.key === "F3") return e.preventDefault(), search.step(e.shiftKey ? -1 : 1);
+  if (isTyping(e)) return;
+  if (ctrl && k === "z" && !e.shiftKey) return e.preventDefault(), session.undo();
+  if (ctrl && (k === "y" || (k === "z" && e.shiftKey))) return e.preventDefault(), session.redo();
+  if (ctrl && (k === "+" || k === "=")) return e.preventDefault(), zoomStep(1);
+  if (ctrl && k === "-") return e.preventDefault(), zoomStep(-1);
+  if (ctrl && k === "0") return e.preventDefault(), viewer.fitPage();
+  if (ctrl) return;
+  if (tools.key(e)) return e.preventDefault();
+  if (e.key === "PageDown") return e.preventDefault(), viewer.goTo(Math.min(session.state.pages.length - 1, viewer.currentIndex + 1));
+  if (e.key === "PageUp") return e.preventDefault(), viewer.goTo(Math.max(0, viewer.currentIndex - 1));
+  if (e.key === "Home") return e.preventDefault(), viewer.goTo(0);
+  if (e.key === "End") return e.preventDefault(), viewer.goTo(session.state.pages.length - 1);
+  const shortcuts: Record<string, ToolId> = { v: "select", h: "hand", e: "textedit", t: "text", m: "measure" };
+  if (shortcuts[k] && !e.altKey) return setTool(shortcuts[k]);
+});
+
+// Dateien ins Fenster ziehen: öffnen
+center.addEventListener("dragover", (e) => {
+  if (e.dataTransfer?.types.includes("Files")) {
+    e.preventDefault();
+    center.classList.add("drop");
+  }
+});
+center.addEventListener("dragleave", () => center.classList.remove("drop"));
+center.addEventListener("drop", async (e) => {
+  center.classList.remove("drop");
+  const files = [...(e.dataTransfer?.files ?? [])].filter((f) => f.name.toLowerCase().endsWith(".pdf"));
+  if (!files.length) return;
+  e.preventDefault();
+  if (session.isOpen) {
+    const v = await choiceBox("PDF abgelegt", files.length > 1 ? `${files.length} Dateien` : `„${files[0].name}“`, [
+      { label: "Abbrechen", value: "" },
+      { label: "Seiten anhängen", value: "append" },
+      { label: "Öffnen", value: "open", primary: true },
+    ], "");
+    if (v === "append") return void insertFiles(files, session.state.pages.length);
+    if (v !== "open" || !(await confirmDiscard())) return;
+  }
+  const bytes = new Uint8Array(await files[0].arrayBuffer());
+  await loadBytes(bytes, files[0].name, null);
+  if (files.length > 1) await insertFiles(files.slice(1), session.state.pages.length);
+});
+// Browser soll abgelegte Dateien nie selbst öffnen
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("drop", (e) => e.preventDefault());
+
+// Schließen mit ungespeicherten Änderungen
+void appWindow.onCloseRequested(async (e) => {
+  if (!session.dirty) return;
+  e.preventDefault();
+  if (await confirmDiscard()) {
+    await appWindow.destroy();
+  }
+});
+
+// ---------- Start ----------
+renderWelcome();
+refreshUi();
+void (async () => {
+  const p = await startupFile().catch(() => null);
+  if (p) await openFile(p);
+})();

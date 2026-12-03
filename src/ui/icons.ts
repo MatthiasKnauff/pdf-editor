@@ -1,0 +1,66 @@
+// Symbole (Tabler Icons, MIT) – fest eingebaut, funktioniert offline
+
+import open from "tabler-svg/folder-open.svg?raw";
+import save from "tabler-svg/device-floppy.svg?raw";
+import saveAs from "tabler-svg/file-export.svg?raw";
+import print from "tabler-svg/printer.svg?raw";
+import undo from "tabler-svg/arrow-back-up.svg?raw";
+import redo from "tabler-svg/arrow-forward-up.svg?raw";
+import select from "tabler-svg/pointer.svg?raw";
+import hand from "tabler-svg/hand-stop.svg?raw";
+import zoomIn from "tabler-svg/zoom-in.svg?raw";
+import zoomOut from "tabler-svg/zoom-out.svg?raw";
+import fitWidth from "tabler-svg/arrows-horizontal.svg?raw";
+import fitPage from "tabler-svg/file.svg?raw";
+import search from "tabler-svg/search.svg?raw";
+import textEdit from "tabler-svg/cursor-text.svg?raw";
+import text from "tabler-svg/typography.svg?raw";
+import note from "tabler-svg/message.svg?raw";
+import highlight from "tabler-svg/highlight.svg?raw";
+import ink from "tabler-svg/pencil.svg?raw";
+import line from "tabler-svg/line.svg?raw";
+import arrow from "tabler-svg/arrow-up-right.svg?raw";
+import rect from "tabler-svg/square.svg?raw";
+import ellipse from "tabler-svg/circle.svg?raw";
+import stamp from "tabler-svg/rubber-stamp.svg?raw";
+import signature from "tabler-svg/signature.svg?raw";
+import image from "tabler-svg/photo.svg?raw";
+import scale from "tabler-svg/ruler-measure.svg?raw";
+import measure from "tabler-svg/ruler-2.svg?raw";
+import area from "tabler-svg/shape.svg?raw";
+import compare from "tabler-svg/layers-difference.svg?raw";
+import rotateLeft from "tabler-svg/rotate.svg?raw";
+import rotateRight from "tabler-svg/rotate-clockwise.svg?raw";
+import trash from "tabler-svg/trash.svg?raw";
+import blank from "tabler-svg/file-plus.svg?raw";
+import insert from "tabler-svg/file-import.svg?raw";
+import extract from "tabler-svg/file-arrow-right.svg?raw";
+import split from "tabler-svg/scissors.svg?raw";
+import ocr from "tabler-svg/text-recognition.svg?raw";
+import forms from "tabler-svg/forms.svg?raw";
+import reset from "tabler-svg/eraser.svg?raw";
+import close from "tabler-svg/x.svg?raw";
+import up from "tabler-svg/chevron-up.svg?raw";
+import down from "tabler-svg/chevron-down.svg?raw";
+import check from "tabler-svg/check.svg?raw";
+import upload from "tabler-svg/upload.svg?raw";
+import download from "tabler-svg/download.svg?raw";
+import calibrate from "tabler-svg/ruler.svg?raw";
+import files from "tabler-svg/files.svg?raw";
+
+const ICONS = { open, save, saveAs, print, undo, redo, select, hand, zoomIn, zoomOut, fitWidth, fitPage, search, textEdit, text, note, highlight, ink, line, arrow, rect, ellipse, stamp, signature, image, scale, measure, area, compare, rotateLeft, rotateRight, trash, blank, insert, extract, split, ocr, forms, reset, close, up, down, check, upload, download, calibrate, files };
+export type IconName = keyof typeof ICONS;
+
+/** SVG-Symbol als Element */
+export function icon(name: IconName, size = 20): SVGElement {
+  const t = document.createElement("template");
+  t.innerHTML = ICONS[name].trim();
+  const svg = t.content.firstElementChild as SVGElement;
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("stroke-width", "1.6");
+  svg.removeAttribute("class");
+  svg.classList.add("icon");
+  svg.setAttribute("aria-hidden", "true");
+  return svg;
+}

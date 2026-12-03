@@ -192,3 +192,21 @@ export function hexToRgb01(hex: string): [number, number, number] {
   const n = parseInt(h.length === 3 ? h.split("").map((c) => c + c).join("") : h, 16);
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
+
+/** Schwerpunkt eines Polygons (für Flächenbeschriftung) */
+export function centroid(pts: Pt[]): Pt {
+  const a = polygonArea(pts);
+  if (a < 1e-6) return { x: pts.reduce((s, p) => s + p.x, 0) / pts.length, y: pts.reduce((s, p) => s + p.y, 0) / pts.length };
+  let cx = 0;
+  let cy = 0;
+  let s = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    const q = pts[(i + 1) % pts.length];
+    const f = p.x * q.y - q.x * p.y;
+    cx += (p.x + q.x) * f;
+    cy += (p.y + q.y) * f;
+    s += f;
+  }
+  return { x: cx / (3 * s), y: cy / (3 * s) };
+}

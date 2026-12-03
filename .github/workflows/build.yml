@@ -1,0 +1,86 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  PDFIUM_URL: https://github.com/bblanchon/pdfium-binaries/releases/latest/download
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Linux-Bibliotheken
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev
+      - name: PDFium (Linux)
+        run: |
+          mkdir -p "$RUNNER_TEMP/pdfium"
+          curl -sSL "$PDFIUM_URL/pdfium-linux-x64.tgz" | tar xz -C "$RUNNER_TEMP/pdfium"
+      - run: npm ci
+      - name: Oberfläche bauen und Typen prüfen
+        run: npm run build
+      - name: TypeScript-Tests
+        run: npm test
+      - name: Rust-Tests
+        working-directory: src-tauri
+        env:
+          PDFIUM_DIR: ${{ runner.temp }}/pdfium/lib
+        run: cargo test
+
+  windows:
+    name: Windows-Installer
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: PDFium (Windows)
+        shell: bash
+        run: |
+          mkdir -p pdfium-dl src-tauri/pdfium
+          curl -sSL "$PDFIUM_URL/pdfium-win-x64.tgz" | tar xz -C pdfium-dl
+          cp pdfium-dl/bin/pdfium.dll src-tauri/pdfium/pdfium.dll
+      - run: npm ci
+      - name: Installer bauen (Testbuild)
+        if: github.event_name != 'release'
+        run: npx tauri build
+      - name: Installer als Artefakt ablegen
+        if: github.event_name != 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: PDF-Editor-Windows
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/msi/*.msi
+      - name: Installer an Release hängen
+        if: github.event_name == 'release'
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          releaseId: ${{ github.event.release.id }}
