@@ -11,6 +11,11 @@ on:
 permissions:
   contents: write
 
+# neuer Push bricht den älteren, noch laufenden Build ab
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   PDFIUM_URL: https://github.com/bblanchon/pdfium-binaries/releases/latest/download
 
@@ -74,9 +79,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: PDF-Editor-Windows
-          path: |
-            src-tauri/target/release/bundle/nsis/*.exe
-            src-tauri/target/release/bundle/msi/*.msi
+          path: src-tauri/target/release/bundle/nsis/*.exe
       - name: Installer an Release hängen
         if: github.event_name == 'release'
         uses: tauri-apps/tauri-action@v0

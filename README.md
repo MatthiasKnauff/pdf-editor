@@ -48,4 +48,4 @@ npm ci
 npm run tauri dev          # PDFium-Bibliothek muss erreichbar sein (PDFIUM_DIR)
 ```
 
-Builds laufen über GitHub Actions: jeder Push auf `main` erzeugt einen Test-Installer (Artefakt), eine veröffentlichte Release bekommt den Installer angehängt.
+Builds laufen über GitHub Actions: jeder Push auf `main` erzeugt einen Test-Installer `PDF-Editor_<Version>_x64-setup.exe` (Artefakt), eine veröffentlichte Release bekommt den Installer angehängt.
