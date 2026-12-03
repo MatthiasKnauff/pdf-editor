@@ -30,6 +30,13 @@ function planAddress(link: string): string {
   return target;
 }
 
+/** Adresse eines einzelnen Strichs/Bildes: Kennung an den Pfad (der Schlüssel kann als ?t= dahinter stehen) */
+function withId(base: string, id: string) {
+  const u = new URL(base);
+  u.pathname = `${u.pathname.replace(/\/$/, "")}/${encodeURIComponent(id)}`;
+  return u.href;
+}
+
 const json = <T>(method: "GET" | "POST" | "DELETE", url: string, body?: unknown) => invoke<T>("portal_json", { method, url, body: body ?? null });
 const bytes = async (url: string) => new Uint8Array(await invoke<ArrayBuffer>("portal_bytes", { url }));
 
@@ -136,7 +143,7 @@ export class PortalSync {
     // gelöscht oder geändert: alten Strich entfernen (Ändern = neu anlegen, wie im Bauportal)
     for (const id of [...this.present.keys()]) {
       if (keep.has(id)) continue;
-      await json("DELETE", `${this.plan.striche}/${encodeURIComponent(id)}`);
+      await json("DELETE", withId(this.plan.striche, id));
       this.present.delete(id);
       this.seen.delete(id);
     }
@@ -151,7 +158,7 @@ export class PortalSync {
     if (!this.plan.bild) return undefined;
     let url = this.images.get(id);
     if (!url) {
-      const b = await bytes(this.plan.bild + encodeURIComponent(id));
+      const b = await bytes(withId(this.plan.bild, id));
       let bin = "";
       for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode(...b.subarray(i, i + 0x8000));
       url = `data:image/png;base64,${btoa(bin)}`;
