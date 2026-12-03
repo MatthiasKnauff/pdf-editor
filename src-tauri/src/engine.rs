@@ -55,6 +55,9 @@ pub struct TextRun {
     pub mono: bool,
     /// Laufrichtung in Grad (gegen den Uhrzeigersinn, PDF-Raum)
     pub angle: f32,
+    /// Zeichenindex des ersten Zeichens und Anzahl Zeichen (für Textänderungen)
+    pub start: i32,
+    pub count: i32,
 }
 
 struct Doc {
@@ -66,6 +69,10 @@ struct Doc {
 pub struct Engine {
     pdfium: Pdfium,
     docs: HashMap<u32, Doc>,
+    pub(crate) font_cache: HashMap<std::path::PathBuf, Vec<u8>>,
+    passwords: HashMap<u32, String>,
+    /// je Dokument schon eingebettete Ersatzschriften (Schlüssel: Dokument, Schriftwahl)
+    pub(crate) loaded_fonts: HashMap<(u32, String), (FPDF_FONT, String, String)>,
     next_id: u32,
     pages: VecDeque<((u32, i32), FPDF_PAGE)>,
 }
@@ -94,7 +101,7 @@ impl EngineHandle {
                     }
                 };
                 let _ = ready_tx.send(Ok(()));
-                let mut engine = Engine { pdfium, docs: HashMap::new(), next_id: 1, pages: VecDeque::new() };
+                let mut engine = Engine { pdfium, docs: HashMap::new(), font_cache: HashMap::new(), passwords: HashMap::new(), loaded_fonts: HashMap::new(), next_id: 1, pages: VecDeque::new() };
                 while let Ok(job) = rx.recv() {
                     job(&mut engine);
                 }
@@ -156,8 +163,22 @@ fn bind(dirs: &[std::path::PathBuf]) -> Result<Pdfium, String> {
 }
 
 impl Engine {
+    pub(crate) fn bindings(&self) -> &dyn PdfiumLibraryBindings {
+        self.pdfium.bindings()
+    }
+
     fn b(&self) -> &dyn PdfiumLibraryBindings {
         self.pdfium.bindings()
+    }
+
+    pub(crate) fn doc_handle(&self, id: u32) -> Result<FPDF_DOCUMENT, String> {
+        self.docs.get(&id).map(|d| d.handle).ok_or_else(|| "Dokument ist nicht geöffnet".to_string())
+    }
+
+    /// Zweites, unabhängiges Exemplar eines Dokuments (für Textänderungen)
+    pub fn clone_doc(&mut self, id: u32) -> Result<DocInfo, String> {
+        let bytes = self.docs.get(&id).ok_or("Dokument ist nicht geöffnet")?._bytes.clone();
+        self.open(bytes, self.passwords.get(&id).cloned())
     }
 
     fn close_all(&mut self) {
@@ -182,6 +203,9 @@ impl Engine {
         let id = self.next_id;
         self.next_id += 1;
         self.docs.insert(id, Doc { handle, _bytes: bytes });
+        if let Some(pw) = password {
+            self.passwords.insert(id, pw);
+        }
         let count = unsafe { self.b().FPDF_GetPageCount(handle) };
         let mut pages = Vec::with_capacity(count.max(0) as usize);
         for i in 0..count {
@@ -203,13 +227,15 @@ impl Engine {
                 self.pages.push_back(((d, i), p));
             }
         }
+        self.passwords.remove(&id);
+        self.loaded_fonts.retain(|(d, _), _| *d != id);
         if let Some(doc) = self.docs.remove(&id) {
             unsafe { self.b().FPDF_CloseDocument(doc.handle) };
         }
     }
 
     /// Seite aus dem Zwischenspeicher holen oder laden
-    fn page(&mut self, doc: u32, index: i32) -> Result<FPDF_PAGE, String> {
+    pub(crate) fn page(&mut self, doc: u32, index: i32) -> Result<FPDF_PAGE, String> {
         if let Some(pos) = self.pages.iter().position(|(k, _)| *k == (doc, index)) {
             let entry = self.pages.remove(pos).unwrap();
             let p = entry.1;
@@ -359,8 +385,11 @@ impl Engine {
                 serif,
                 mono,
                 angle,
+                start: i,
+                count: 0,
             });
             run.text.push(ch);
+            run.count = i - run.start + 1;
             // Position entlang der Laufrichtung
             let (a0, a1) = if has_box {
                 let corners = [(l, bt), (r, bt), (l, t), (r, t)];

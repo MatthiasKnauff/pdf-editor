@@ -67,7 +67,7 @@ describe("exportPdf – Anmerkungen", () => {
       { id: "7", type: "note", pos: { x: 150, y: 90 }, text: "Bitte prüfen", color: "#fac775" },
       { id: "8", type: "image", rect: { x: 10, y: 10, w: 40, h: 20 }, dataUrl: png1x1, angle: 90 },
       { id: "9", type: "stamp", rect: { x: 100, y: 10, w: 80, h: 30 }, text: "GEPRÜFT", sub: "03.12.2026", color: "#3b6d11", angle: 0 },
-      { id: "10", type: "textedit", rect: { x: 20, y: 46, w: 60, h: 14 }, text: "Neu", original: "Alt", size: 12, color: "#000000", angle: 0, font: "serif", bold: true },
+      { id: "10", type: "textedit", rect: { x: 20, y: 46, w: 60, h: 14 }, text: "Neu", original: "Alt", start: 0, count: 3, size: 12, color: "#000000", angle: 0, font: "serif", bold: true },
       { id: "11", type: "measure", a: { x: 10, y: 90 }, b: { x: 190, y: 90 }, color: "#a32d2d" },
       { id: "12", type: "area", points: [{ x: 10, y: 10 }, { x: 60, y: 10 }, { x: 60, y: 40 }], color: "#185fa5" },
       { id: "13", type: "ocr", words: [{ text: "Gefunden", rect: { x: 10, y: 10, w: 40, h: 10 } }] },

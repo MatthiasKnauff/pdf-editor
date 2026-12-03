@@ -249,20 +249,9 @@ async function drawAnnot(doc: PDFDocument, page: PDFPage, fonts: Fonts, a: Annot
       });
       break;
     }
-    case "textedit": {
-      // Original abdecken, neuen Text darüber schreiben
-      const pad = 0.5;
-      page.drawRectangle({ x: a.rect.x - pad, y: a.rect.y - pad, width: a.rect.w + 2 * pad, height: a.rect.h + 2 * pad, color: rgb(1, 1, 1) });
-      const font = await fonts.get(a.font, a.bold);
-      const f = uprightFrame(a.rect, a.angle);
-      const baseline = Math.max(0, (f.h - a.size) / 2) + a.size * 0.22;
-      withFrame(page, f.x, f.y, f.angle, () => {
-        a.text.split("\n").forEach((line, i) => {
-          page.drawText(safeText(font, line), { x: 0, y: baseline - i * a.size * 1.2, size: a.size, font, color: col(a.color) });
-        });
-      });
+    case "textedit":
+      // steht schon im Seiteninhalt (von PDFium geändert, siehe Session.exportSources)
       break;
-    }
     case "measure": {
       strokePath(page, [a.a, a.b], a.color, 1.2);
       const ang = Math.atan2(a.b.y - a.a.y, a.b.x - a.a.x);

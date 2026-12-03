@@ -46,7 +46,8 @@ export class Thumbnails {
     const frag = document.createDocumentFragment();
     pages.forEach((ref, i) => {
       let item = old.get(ref.id);
-      const key = `${ref.src}:${ref.index}:${ref.rot}`;
+      const ver = ref.src >= 0 ? this.session.sources[ref.src].version : 0;
+      const key = `${ref.src}:${ref.index}:${ref.rot}:${ver}`;
       if (!item || item.dataset.key !== key) item = this.createItem(ref.id, key);
       (item.querySelector(".num") as HTMLElement).textContent = String(i + 1);
       item.classList.toggle("selected", this.selected.has(ref.id));

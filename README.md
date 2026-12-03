@@ -29,9 +29,15 @@ PDF-Viewer und -Editor für Windows – mit Zusatzfunktionen für Architekten (M
 | V, H, E, T, M | Auswählen, Verschieben, Text ändern, Textfeld, Messen |
 | Entf | Gewählte Anmerkung löschen |
 
-## Hinweis zu „Text ändern“
+## Text ändern
 
-Der alte Text wird weiß abgedeckt und der neue darübergeschrieben. Der ursprüngliche Text bleibt unsichtbar in der Datei und lässt sich herauskopieren – **nicht zum Schwärzen geeignet**.
+Der Text wird direkt im Seiteninhalt geändert (über PDFium) – der alte Text ist danach wirklich aus der Datei entfernt. Schrift in dieser Reihenfolge:
+
+1. **Originalschrift aus dem PDF**, wenn sie alle Zeichen enthält (Größe, Farbe, Position, Drehung bleiben)
+2. **dieselbe Schrift aus Windows**, wenn das PDF nur eine Teilmenge der Schrift enthält (z. B. Arial, Calibri, Times New Roman, Verdana, Segoe UI)
+3. **ähnliche Schrift** (serifenlos / mit Serifen / Festbreite, fett/kursiv wie das Original)
+
+Nach jeder Änderung zeigt das Programm an, welche Schrift verwendet wurde.
 
 ## Aufbau
 

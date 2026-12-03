@@ -201,10 +201,7 @@ export class Tools {
           this.openTextEditEditor(pv, existing);
           return;
         }
-        const span = (e.target as HTMLElement).closest?.("span[data-run]") as HTMLElement | null;
-        const run = span && pv.runs ? pv.runs[Number(span.dataset.run)] : this.runAt(pv, pdf);
-        if (run) this.startTextEdit(pv, run);
-        else toast("Hier ist kein Text. Gescannte Seiten zuerst mit Texterkennung bearbeiten.", "info");
+        void this.textEditAt(pv, pdf);
         return;
       }
       case "text":
@@ -510,10 +507,28 @@ export class Tools {
     this.session.replaceAnnot(pageId, { ...a, sub });
   }
 
-  /** Textstück unter einem Punkt (falls der Klick neben die Textebene ging) */
-  private runAt(pv: PageView, p: Pt): TextRun | null {
-    const runs = pv.runs ?? [];
-    return runs.find((r) => p.x >= r.bbox[0] - 1 && p.x <= r.bbox[2] + 1 && p.y >= r.bbox[1] - 1 && p.y <= r.bbox[3] + 1) ?? null;
+  /** Textstück der Originalseite unter einem Punkt suchen und bearbeiten */
+  private async textEditAt(pv: PageView, p: Pt) {
+    const runs = await this.session.originalText(pv.ref);
+    const tol = 2 / this.viewer.scale;
+    const run = runs.find((r) => p.x >= r.bbox[0] - tol && p.x <= r.bbox[2] + tol && p.y >= r.bbox[1] - tol && p.y <= r.bbox[3] + tol);
+    if (run) this.startTextEdit(pv, run);
+    else toast("Hier ist kein Text. Gescannte Seiten zuerst mit Texterkennung bearbeiten.", "info");
+  }
+
+  /** nach dem Ändern melden, welche Schrift verwendet wurde */
+  private async reportFont(id: string) {
+    await this.session.editsSettled;
+    const r = this.session.editFonts.get(id);
+    if (!r) return;
+    const msg: Record<string, string> = {
+      original: `Originalschrift verwendet (${r.font})`,
+      system: `Schrift ${r.font} aus Windows verwendet – im PDF waren nicht alle Zeichen enthalten`,
+      similar: `Ähnliche Schrift ${r.font} verwendet – die Originalschrift ist auf diesem Rechner nicht vorhanden`,
+      standard: `Ersatzschrift ${r.font} verwendet`,
+      failed: "Dieser Text lässt sich nicht ändern (z. B. als Grafik gespeichert)",
+    };
+    toast(msg[r.how] ?? "", r.how === "failed" ? "error" : r.how === "original" ? "ok" : "info", 4000);
   }
 
   // ---- Text-Eingabefelder direkt auf der Seite ----
@@ -614,6 +629,8 @@ export class Tools {
       rect,
       text: run.text,
       original: run.text,
+      start: run.start,
+      count: run.count,
       size: Math.round(run.size * 10) / 10,
       color: "#000000",
       angle: Math.round(run.angle / 90) * 90 % 360,
@@ -632,12 +649,15 @@ export class Tools {
       this.clearDraft();
       if (v === null) return;
       if (isNew) {
-        if (v !== a.original) this.session.addAnnot(pv.ref.id, { ...a, text: v });
+        if (v === a.original) return;
+        this.session.addAnnot(pv.ref.id, { ...a, text: v });
       } else if (v === a.original) {
         this.session.removeAnnot(pv.ref.id, a.id); // zurück zum Original
-      } else {
+        return;
+      } else if (v !== a.text) {
         this.session.replaceAnnot(pv.ref.id, { ...a, text: v });
-      }
+      } else return;
+      void this.reportFont(a.id);
     });
   }
 }

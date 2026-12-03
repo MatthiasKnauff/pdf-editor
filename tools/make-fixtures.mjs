@@ -30,3 +30,17 @@ mkdirSync("tests/fixtures", { recursive: true });
   writeFileSync("tests/fixtures/form.pdf", await doc.save());
 }
 console.log("Test-PDFs erzeugt");
+
+// Eingebettete Teilschrift (wie aus Word): nur die benutzten Zeichen sind enthalten
+{
+  const fontkit = (await import("@pdf-lib/fontkit")).default;
+  const { readFileSync } = await import("node:fs");
+  const doc = await PDFDocument.create();
+  doc.registerFontkit(fontkit);
+  const ttf = readFileSync("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf");
+  const font = await doc.embedFont(ttf, { subset: true });
+  const p = doc.addPage([300, 200]);
+  p.drawText("Planstand Erdgeschoss", { x: 20, y: 150, size: 14, font, color: rgb(0.1, 0.2, 0.6) });
+  p.drawText("Zweite Zeile bleibt", { x: 20, y: 120, size: 14, font });
+  writeFileSync("tests/fixtures/subset.pdf", await doc.save());
+}

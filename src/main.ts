@@ -366,6 +366,10 @@ session.on((reason) => {
       viewer.fitWidth();
       viewer.goTo(0);
     });
+  } else if (reason === "edited") {
+    viewer.invalidateSource(session.lastEdited);
+    thumbs.rebuild();
+    if (search.visible && search.hits.length) void search.run();
   } else if (reason === "state") {
     const st = session.state;
     if (st.pages !== lastPages) {
@@ -480,7 +484,7 @@ async function save(as = false): Promise<boolean> {
   const prog = progress("Speichern", false);
   prog.set(0, 1, "PDF wird erstellt …");
   try {
-    const bytes = await exportPdf(session.sources, session.state);
+    const bytes = await exportPdf(await session.exportSources(), session.state);
     prog.set(1, 2, "Datei wird geschrieben …");
     await writeFile(path, bytes);
     session.markSaved(path, baseName(path));
@@ -607,7 +611,7 @@ async function extractPages(ids: string[]) {
   const path = await pickSavePath(`${base} S. ${compactRange(nums)}.pdf`);
   if (!path) return;
   try {
-    await writeFile(path, await exportPdf(session.sources, subsetState(ids)));
+    await writeFile(path, await exportPdf(await session.exportSources(), subsetState(ids)));
     toast(`${ids.length} Seite(n) gespeichert`);
   } catch (e) {
     await alertBox("Extrahieren fehlgeschlagen", e instanceof ExportError ? e.message : String(e));
@@ -646,6 +650,7 @@ async function splitDocument() {
   const base = session.name.replace(/\.pdf$/i, "");
   const prog = progress("Teilen");
   try {
+    const sources = await session.exportSources();
     const parts = Math.ceil(pages.length / n);
     for (let i = 0; i < parts; i++) {
       if (prog.cancelled) break;
@@ -654,7 +659,7 @@ async function splitDocument() {
       const from = i * n + 1;
       const to = Math.min(pages.length, i * n + n);
       const name = `${base} Teil ${i + 1} (S. ${from === to ? from : `${from}-${to}`}).pdf`;
-      await writeFile(joinPath(dir, name), await exportPdf(session.sources, subsetState(ids)));
+      await writeFile(joinPath(dir, name), await exportPdf(sources, subsetState(ids)));
     }
     prog.close();
     toast(`${parts} Dateien gespeichert`);

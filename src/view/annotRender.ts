@@ -143,20 +143,10 @@ export function annotElement(a: Annot, vp: PageViewport, scale?: PageScale): SVG
       return g;
     }
     case "textedit": {
-      const g = s("g", { class: "textedit" });
+      // die Änderung zeichnet PDFium selbst; nur während der Eingabe das Original abdecken
+      if (a.id !== "draft") return null;
       const r = vp.rectToView({ x: a.rect.x - 0.5, y: a.rect.y - 0.5, w: a.rect.w + 1, h: a.rect.h + 1 });
-      g.append(s("rect", { x: r.x, y: r.y, width: r.w, height: r.h, fill: "#fff" }));
-      const f = frameGroup(vp, a.rect, a.angle);
-      const baseline = (Math.max(0, (f.h / k - a.size) / 2) + a.size * 0.22) * k;
-      const t = s("text", { fill: a.color, "font-size": a.size * k, "font-family": FONT_CSS[a.font], "font-weight": a.bold ? 700 : 400 });
-      a.text.split("\n").forEach((line, i) => {
-        const span = s("tspan", { x: 0, y: -baseline + i * a.size * 1.2 * k });
-        span.textContent = line || " ";
-        t.append(span);
-      });
-      f.g.append(t);
-      g.append(f.g);
-      return g;
+      return s("rect", { x: r.x, y: r.y, width: r.w, height: r.h, fill: "#fff" });
     }
     case "measure": {
       const g = s("g");

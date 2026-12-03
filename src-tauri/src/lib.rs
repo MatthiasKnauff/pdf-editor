@@ -1,4 +1,6 @@
 mod engine;
+mod fonts;
+mod textedit;
 
 use engine::{DocInfo, EngineHandle, TextRun};
 use percent_encoding::percent_decode_str;
@@ -94,6 +96,29 @@ async fn pdf_render(
         .map(Response::new)
 }
 
+/// Zweites Exemplar eines Dokuments öffnen und Textänderungen anwenden
+#[tauri::command]
+async fn pdf_edit_text(engine: tauri::State<'_, EngineHandle>, doc: u32, edits: Vec<textedit::TextEdit>) -> Result<(u32, Vec<textedit::EditResult>), String> {
+    engine
+        .run(move |e| {
+            let info = e.clone_doc(doc)?;
+            match e.apply_edits(info.doc, edits) {
+                Ok(r) => Ok((info.doc, r)),
+                Err(err) => {
+                    e.close(info.doc);
+                    Err(err)
+                }
+            }
+        })
+        .await
+}
+
+/// Dokument (mit Textänderungen) als PDF-Bytes holen
+#[tauri::command]
+async fn pdf_save(engine: tauri::State<'_, EngineHandle>, doc: u32) -> Result<Response, String> {
+    engine.run(move |e| e.save(doc)).await.map(Response::new)
+}
+
 #[tauri::command]
 async fn pdf_text(engine: tauri::State<'_, EngineHandle>, doc: u32, page: i32) -> Result<Vec<TextRun>, String> {
     engine.run(move |e| e.text(doc, page)).await
@@ -126,7 +151,9 @@ pub fn run() {
             pdf_open,
             pdf_close,
             pdf_render,
-            pdf_text
+            pdf_text,
+            pdf_edit_text,
+            pdf_save
         ])
         .run(tauri::generate_context!())
         .expect("Fehler beim Starten des PDF-Editors");

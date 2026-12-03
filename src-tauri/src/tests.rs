@@ -65,3 +65,76 @@ fn falsches_pdf() {
     let err = e.run_blocking(|en| en.open(b"kein pdf".to_vec(), None)).err().unwrap();
     assert!(err.contains("kein gültiges PDF"));
 }
+
+use crate::textedit::TextEdit;
+
+fn edit_and_reload(file: &str, find: &str, new_text: &str) -> (String, Vec<String>) {
+    let e = engine();
+    let bytes = fixture(file);
+    let info = e.run_blocking(move |en| en.open(bytes, None)).unwrap();
+    let doc = info.doc;
+    let runs = e.run_blocking(move |en| en.text(doc, 0)).unwrap();
+    let r = runs.iter().find(|r| r.text == find).expect("Textstück gefunden");
+    let edit = TextEdit { id: "e1".into(), page: 0, start: r.start, count: r.count, original: r.text.clone(), text: new_text.into() };
+    let (copy, res) = e
+        .run_blocking(move |en| {
+            let c = en.clone_doc(doc)?;
+            let r = en.apply_edits(c.doc, vec![edit])?;
+            Ok((c.doc, r))
+        })
+        .unwrap();
+    let how = res[0].how.clone();
+    let saved = e.run_blocking(move |en| en.save(copy)).unwrap();
+    let again = e.run_blocking(move |en| en.open(saved, None)).unwrap().doc;
+    let texts = e.run_blocking(move |en| en.text(again, 0)).unwrap().into_iter().map(|r| r.text).collect();
+    (how, texts)
+}
+
+#[test]
+fn text_aendern_standardschrift() {
+    let (how, texts) = edit_and_reload("rotated.pdf", "Hallo Welt", "Hallo Essen-Rüttenscheid");
+    assert_eq!(how, "original");
+    assert!(texts.contains(&"Hallo Essen-Rüttenscheid".to_string()), "{texts:?}");
+    assert!(!texts.iter().any(|t| t.contains("Welt")), "alter Text muss weg sein: {texts:?}");
+}
+
+#[test]
+fn text_aendern_teilschrift_mit_vorhandenen_zeichen() {
+    let (how, texts) = edit_and_reload("subset.pdf", "Planstand Erdgeschoss", "Planstand Zweigeschoss");
+    assert_eq!(how, "original");
+    assert!(texts.contains(&"Planstand Zweigeschoss".to_string()), "{texts:?}");
+    assert!(texts.contains(&"Zweite Zeile bleibt".to_string()));
+}
+
+#[test]
+fn text_aendern_teilschrift_fehlende_zeichen_systemschrift() {
+    let (how, texts) = edit_and_reload("subset.pdf", "Planstand Erdgeschoss", "Planstand Öko-Quartier");
+    assert_eq!(how, "system", "gleiche Schrift aus dem System erwartet");
+    assert!(texts.contains(&"Planstand Öko-Quartier".to_string()), "{texts:?}");
+    assert!(!texts.iter().any(|t| t.contains("Erdgeschoss")));
+}
+
+#[test]
+fn ersatzschrift_nur_einmal_eingebettet() {
+    let e = engine();
+    let bytes = fixture("subset.pdf");
+    let doc = e.run_blocking(move |en| en.open(bytes, None)).unwrap().doc;
+    let runs = e.run_blocking(move |en| en.text(doc, 0)).unwrap();
+    let edits: Vec<TextEdit> = runs
+        .iter()
+        .enumerate()
+        .map(|(i, r)| TextEdit { id: format!("e{i}"), page: 0, start: r.start, count: r.count, original: r.text.clone(), text: format!("{} Qy", r.text) })
+        .collect();
+    assert_eq!(edits.len(), 2);
+    let size = e
+        .run_blocking(move |en| {
+            let c = en.clone_doc(doc)?;
+            let r = en.apply_edits(c.doc, edits)?;
+            assert!(r.iter().all(|x| x.how == "system"));
+            en.save(c.doc)
+        })
+        .unwrap()
+        .len();
+    let font = std::fs::metadata("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf").unwrap().len() as usize;
+    assert!(size < font * 2, "Schrift doppelt eingebettet: {size} Bytes");
+}

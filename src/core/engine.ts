@@ -26,6 +26,25 @@ export interface TextRun {
   serif: boolean;
   mono: boolean;
   angle: number;
+  /** Zeichenbereich auf der Seite (für Textänderungen) */
+  start: number;
+  count: number;
+}
+
+export interface TextEditReq {
+  id: string;
+  page: number;
+  start: number;
+  count: number;
+  original: string;
+  text: string;
+}
+
+export interface TextEditResult {
+  id: string;
+  /** original = Originalschrift, system = gleiche Schrift aus Windows, similar/standard = ähnliche Schrift */
+  how: "original" | "system" | "similar" | "standard" | "failed";
+  font: string;
 }
 
 export class PasswordRequired extends Error {}
@@ -64,4 +83,14 @@ export async function renderTile(
 
 export function pageText(doc: number, page: number): Promise<TextRun[]> {
   return invoke<TextRun[]>("pdf_text", { doc, page });
+}
+
+/** Kopie des Dokuments mit geänderten Texten öffnen. Liefert die neue Dokumentnummer */
+export async function editText(doc: number, edits: TextEditReq[]): Promise<[number, TextEditResult[]]> {
+  return invoke<[number, TextEditResult[]]>("pdf_edit_text", { doc, edits });
+}
+
+/** Dokument mit allen Textänderungen als PDF-Bytes */
+export async function savePdf(doc: number): Promise<Uint8Array> {
+  return new Uint8Array(await invoke<ArrayBuffer>("pdf_save", { doc }));
 }

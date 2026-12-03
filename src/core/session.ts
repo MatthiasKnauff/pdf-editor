@@ -3,17 +3,22 @@
 import { History } from "./history";
 import type { Annot, DocState, PageRef, SourceFile } from "./types";
 import { PageViewport, type BBox } from "./viewport";
-import { closePdf, openPdf, pageText, renderTile, type EnginePage, type TextRun } from "./engine";
+import { closePdf, editText, openPdf, pageText, renderTile, savePdf, type EnginePage, type TextEditReq, type TextEditResult, type TextRun } from "./engine";
 import { uid } from "./geometry";
 import { readFormFields, type FormWidget } from "./forms";
 
 export interface Source extends SourceFile {
-  doc: number; // Engine-Dokument
+  doc: number; // Engine-Dokument (Original)
+  /** Engine-Dokument mit geänderten Texten (= doc, wenn nichts geändert) */
+  editDoc: number;
+  editKey: string;
+  /** zählt hoch, wenn sich der Seiteninhalt durch Textänderungen ändert */
+  version: number;
   pages: EnginePage[];
 }
 
 type Listener = (reason: ChangeReason) => void;
-export type ChangeReason = "state" | "open" | "saved" | "selection";
+export type ChangeReason = "state" | "open" | "saved" | "selection" | "edited";
 
 export class Session {
   sources: Source[] = [];
@@ -24,6 +29,12 @@ export class Session {
   private savedState: DocState = this.history.state;
   private listeners = new Set<Listener>();
   private textCache = new Map<string, Promise<TextRun[]>>();
+  private origTextCache = new Map<string, Promise<TextRun[]>>();
+  private editChain: Promise<void> = Promise.resolve();
+  /** verwendete Schrift je Textänderung */
+  editFonts = new Map<string, TextEditResult>();
+  /** Quelle, deren Inhalt sich zuletzt geändert hat */
+  lastEdited = -1;
 
   get state() {
     return this.history.state;
@@ -53,7 +64,7 @@ export class Session {
   async load(bytes: Uint8Array, name: string, path: string | null, password?: string) {
     const eng = await openPdf(bytes, password);
     await this.closeAll();
-    this.sources = [{ name, bytes, doc: eng.doc, pages: eng.pages }];
+    this.sources = [{ name, bytes, doc: eng.doc, editDoc: eng.doc, editKey: "[]", version: 0, pages: eng.pages }];
     this.path = path;
     this.name = name;
     const pages: PageRef[] = eng.pages.map((_, i) => ({ id: uid("p"), src: 0, index: i, rot: 0 }));
@@ -67,14 +78,20 @@ export class Session {
   /** weitere Datei als Quelle für einzufügende Seiten öffnen */
   async addSource(bytes: Uint8Array, name: string, password?: string): Promise<number> {
     const eng = await openPdf(bytes, password);
-    this.sources.push({ name, bytes, doc: eng.doc, pages: eng.pages });
+    this.sources.push({ name, bytes, doc: eng.doc, editDoc: eng.doc, editKey: "[]", version: 0, pages: eng.pages });
     return this.sources.length - 1;
   }
 
   async closeAll() {
-    for (const s of this.sources) await closePdf(s.doc);
+    await this.editChain;
+    for (const s of this.sources) {
+      await closePdf(s.doc);
+      if (s.editDoc !== s.doc) await closePdf(s.editDoc);
+    }
     this.sources = [];
     this.textCache.clear();
+    this.origTextCache.clear();
+    this.editFonts.clear();
     this.formWidgets = [];
     this.path = null;
     this.name = "";
@@ -86,6 +103,7 @@ export class Session {
   commit(next: DocState) {
     this.history.push(next);
     this.emit("state");
+    this.scheduleEdits();
   }
 
   update(fn: (s: DocState) => DocState) {
@@ -93,10 +111,75 @@ export class Session {
   }
 
   undo() {
-    if (this.history.undo()) this.emit("state");
+    if (this.history.undo()) {
+      this.emit("state");
+      this.scheduleEdits();
+    }
   }
   redo() {
-    if (this.history.redo()) this.emit("state");
+    if (this.history.redo()) {
+      this.emit("state");
+      this.scheduleEdits();
+    }
+  }
+
+  // ---- Textänderungen (echt im Seiteninhalt, über PDFium) ----
+
+  /** wartet, bis alle Textänderungen in der Engine angekommen sind */
+  get editsSettled(): Promise<void> {
+    return this.editChain;
+  }
+
+  private scheduleEdits() {
+    this.editChain = this.editChain.then(() => this.syncEdits()).catch((e) => console.error("Textänderung", e));
+  }
+
+  private editsOf(src: number): TextEditReq[] {
+    const seen = new Set<string>();
+    const out: TextEditReq[] = [];
+    for (const ref of this.state.pages) {
+      if (ref.src !== src) continue;
+      for (const a of this.state.annots[ref.id] ?? []) {
+        if (a.type !== "textedit" || a.text === a.original) continue;
+        const k = `${ref.index}:${a.start}`;
+        if (seen.has(k)) continue; // dieselbe Seite doppelt eingefügt
+        seen.add(k);
+        out.push({ id: a.id, page: ref.index, start: a.start, count: a.count, original: a.original, text: a.text });
+      }
+    }
+    return out.sort((x, y) => x.page - y.page || x.start - y.start);
+  }
+
+  /** Bearbeitete Fassung jeder Quelle passend zum Zustand halten (immer frisch vom Original) */
+  private async syncEdits() {
+    for (let i = 0; i < this.sources.length; i++) {
+      const s = this.sources[i];
+      const edits = this.editsOf(i);
+      const key = JSON.stringify(edits);
+      if (key === s.editKey) continue;
+      let next = s.doc;
+      if (edits.length) {
+        const [doc, results] = await editText(s.doc, edits);
+        next = doc;
+        for (const r of results) this.editFonts.set(r.id, r);
+      }
+      const old = s.editDoc;
+      s.editDoc = next;
+      s.editKey = key;
+      s.version++;
+      if (old !== s.doc && old !== next) void closePdf(old);
+      for (const k of [...this.textCache.keys()]) if (k.startsWith(`${i}:`)) this.textCache.delete(k);
+      this.lastEdited = i;
+      this.emit("edited");
+    }
+  }
+
+  /** Quelldateien für Speichern/Drucken: mit Textänderungen aus PDFium */
+  async exportSources(): Promise<SourceFile[]> {
+    await this.editChain;
+    return Promise.all(
+      this.sources.map(async (s) => (s.editDoc === s.doc ? { name: s.name, bytes: s.bytes } : { name: s.name, bytes: await savePdf(s.editDoc) })),
+    );
   }
 
   markSaved(path: string, name: string) {
@@ -146,8 +229,20 @@ export class Session {
     let p = this.textCache.get(key);
     if (!p) {
       const s = this.sources[ref.src];
-      p = pageText(s.doc, ref.index).catch(() => []);
+      p = pageText(s.editDoc, ref.index).catch(() => []);
       this.textCache.set(key, p);
+    }
+    return p;
+  }
+
+  /** Text der unveränderten Originalseite (Grundlage für „Text ändern“) */
+  originalText(ref: PageRef): Promise<TextRun[]> {
+    if (ref.src === -1) return Promise.resolve([]);
+    const key = `${ref.src}:${ref.index}`;
+    let p = this.origTextCache.get(key);
+    if (!p) {
+      p = pageText(this.sources[ref.src].doc, ref.index).catch(() => []);
+      this.origTextCache.set(key, p);
     }
     return p;
   }
@@ -156,7 +251,7 @@ export class Session {
   async tile(ref: PageRef, vp: PageViewport, x: number, y: number, w: number, h: number, print = false): Promise<ImageData | null> {
     if (ref.src === -1) return null;
     const s = this.sources[ref.src];
-    return renderTile(s.doc, ref.index, Math.round(vp.width), Math.round(vp.height), ref.rot, x, y, w, h, print);
+    return renderTile(s.editDoc, ref.index, Math.round(vp.width), Math.round(vp.height), ref.rot, x, y, w, h, print);
   }
 
   /** ganze Seite als Bild (für Miniaturen, Drucken, Vergleich, Texterkennung) */

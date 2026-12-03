@@ -121,7 +121,8 @@ export class Viewer {
 
   /** kleines Vorschaubild (unscharf), bis die scharfen Kacheln da sind; auch für die Miniaturen */
   preview(ref: PageRef): Promise<HTMLCanvasElement | null> {
-    const key = `${ref.src}:${ref.index}:${ref.rot}:${ref.size?.w ?? ""}`;
+    const ver = ref.src >= 0 ? this.session.sources[ref.src].version : 0;
+    const key = `${ref.src}:${ref.index}:${ref.rot}:${ref.size?.w ?? ""}:${ver}`;
     let p = this.previews.get(key);
     if (!p) {
       if (ref.src === -1) {
@@ -340,6 +341,20 @@ export class Viewer {
           this.pump();
         });
     }
+  }
+
+  /** Seiten einer Quelle neu zeichnen (Seiteninhalt hat sich durch Textänderungen geändert) */
+  invalidateSource(src: number) {
+    for (const pv of this.pages) {
+      if (pv.ref.src !== src) continue;
+      pv.tileMap.clear();
+      pv.textBuilt = -1;
+      // alte Kacheln stehen lassen, bis die neuen da sind (kein Flackern)
+      const old = [...pv.tiles.children];
+      void this.loadPreview(pv);
+      setTimeout(() => old.forEach((c) => c.remove()), 400);
+    }
+    this.schedule();
   }
 
   /** Anmerkungsebene einer Seite neu zeichnen */

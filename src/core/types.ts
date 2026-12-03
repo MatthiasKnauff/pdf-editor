@@ -43,11 +43,14 @@ export type Annot = AnnotBase &
     | { type: "image"; rect: Rect; dataUrl: string; angle: number }
     | { type: "stamp"; rect: Rect; text: string; sub: string; color: RGB; angle: number }
     | {
-        /** vorhandenen Text ersetzen: Fläche abdecken und neuen Text schreiben */
+        /** vorhandenen Text im Seiteninhalt ändern (über PDFium, Originalschrift wenn möglich) */
         type: "textedit";
         rect: Rect;
         text: string;
         original: string;
+        /** Zeichenbereich auf der Originalseite */
+        start: number;
+        count: number;
         size: number;
         color: RGB;
         angle: number;

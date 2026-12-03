@@ -14,7 +14,7 @@ export async function printDocument(session: Session) {
   const root = document.createElement("div");
   root.id = "print-root";
   try {
-    const bytes = await exportPdf(session.sources, session.state);
+    const bytes = await exportPdf(await session.exportSources(), session.state);
     const eng = await openPdf(bytes);
     doc = eng.doc;
     for (let i = 0; i < eng.pages.length; i++) {
