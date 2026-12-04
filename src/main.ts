@@ -13,12 +13,13 @@ import { showMenu } from "./ui/menu";
 import { Sidebar } from "./view/sidebar";
 import { checkForUpdates as checkUpdates } from "./features/updates";
 import { PortalSync, isPortalLink, loadPlan } from "./features/bauportal";
-import { PortalPanel } from "./features/portalPanel";
+import { PortalPanel, planLink, planPdf } from "./features/portalPanel";
+import { waehleQuellen } from "./features/quelle";
 import { askRestore, backup, discardBackup, findBackups, loadBackup } from "./features/recovery";
 import { tempDir } from "@tauri-apps/api/path";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { SCALE_PRESETS, annotBounds, moveAnnot, normRect, scaleFromRatio, uid } from "./core/geometry";
-import { baseName, joinPath, pickFolder, pickPdfs, pickSavePath, pickSavePathAny, readFile, startupFiles, writeFile } from "./core/io";
+import { baseName, joinPath, pickFolder, pickSavePath, pickSavePathAny, readFile, startupFiles, writeFile } from "./core/io";
 import { Viewer } from "./view/viewer";
 import { COMMENT_TOOLS, Tools, TOOL_HINTS, colorKeyOf, isTyping, type ToolId } from "./view/tools";
 import { PAGES_TYPE, Thumbnails } from "./view/thumbnails";
@@ -454,12 +455,12 @@ const tabs: RibbonTab[] = [
       { label: "Seiten", items: [
         { id: "del", label: "Löschen", icon: "trash", big: true, title: "Ausgewählte Seiten löschen", run: () => void deletePages(thumbs.selection()) },
         { id: "blank", label: "Leere Seite", icon: "blank", run: () => insertBlank() },
-        { id: "insert", label: "Aus Datei einfügen", icon: "insert", run: () => void insertFromDialog() },
+        { id: "insert", label: "PDF einfügen", icon: "insert", title: "Seiten aus einem PDF hinter der aktuellen Seite einfügen – aus einer Datei, einem anderen Register oder dem Bauportal", run: () => void insertFromDialog() },
       ] },
       { label: "Aufteilen", items: [
         { id: "extract", label: "Extrahieren", icon: "extract", big: true, title: "Ausgewählte Seiten als neue PDF speichern", run: () => void extractPages(thumbs.selection()) },
         { id: "split", label: "Teilen", icon: "split", big: true, title: "Dokument in mehrere PDFs aufteilen", run: () => void splitDocument() },
-        { id: "merge", label: "Zusammenfügen", icon: "files", big: true, title: "Weitere PDFs hinten anhängen", run: () => void insertFromDialog(true) },
+        { id: "merge", label: "Zusammenfügen", icon: "files", big: true, title: "Weitere PDFs hinten anhängen – aus Dateien, anderen Registern oder dem Bauportal", run: () => void insertFromDialog(true) },
       ] },
     ],
   },
@@ -473,7 +474,7 @@ const tabs: RibbonTab[] = [
         { id: "area", label: "Fläche", icon: "area", big: true, run: T("area") },
       ] },
       { label: "Vergleichen", items: [
-        { id: "compare", label: "Planvergleich", icon: "compare", big: true, title: "Aktuelle Seite mit einem anderen Planstand vergleichen", run: () => void comparePlans(session, viewer.currentIndex, insertCompareImage) },
+        { id: "compare", label: "Planvergleich", icon: "compare", big: true, title: "Aktuelle Seite mit einem anderen Planstand vergleichen – aus einem geöffneten Register, dem Bauportal oder einer Datei", run: () => void comparePlans(session, viewer.currentIndex, otherTabs(), insertCompareImage) },
       ] },
     ],
   },
@@ -662,10 +663,19 @@ async function loadBytes(bytes: Uint8Array, name: string, path: string | null) {
   }
 }
 
-/** PDFs öffnen – jede Datei in einem eigenen Register */
+/** die anderen geöffneten Register (als Quelle für Einfügen und Planvergleich) */
+const otherTabs = () => docs.filter((d) => d !== cur && d.session.isOpen).map((d) => ({ name: d.session.name, session: d.session }));
+
+/** PDFs öffnen – jede Datei in einem eigenen Register; verbunden mit dem Bauportal auch Pläne von dort */
 async function openFile(path?: string) {
-  const paths = path ? [path] : await pickPdfs("PDF öffnen");
-  await openPaths(paths);
+  if (path) return openPaths([path]);
+  for (const q of (await waehleQuellen({ titel: "PDF öffnen", knopf: "Öffnen", mehrere: true })) ?? []) {
+    if ("datei" in q) await openPaths([q.datei]);
+    else if ("pfad" in q) {
+      const link = await planLink(settings().portalProjekt, q.pfad).catch((e) => void alertBox("Öffnen fehlgeschlagen", e instanceof Error ? e.message : String(e)));
+      if (link) await openPortal(link);
+    }
+  }
 }
 
 async function openPaths(paths: string[]) {
@@ -969,10 +979,23 @@ async function insertSources(list: { bytes: Uint8Array; name: string }[], at: nu
 
 async function insertFromDialog(atEnd = false) {
   if (!session.isOpen) return void openFile();
-  const paths = await pickPdfs(atEnd ? "PDFs anhängen" : "Seiten aus PDF einfügen");
-  if (!paths.length) return;
-  const list = await Promise.all(paths.map(async (p) => ({ bytes: await readFile(p), name: baseName(p) })));
-  await insertSources(list, atEnd ? session.state.pages.length : viewer.currentIndex + 1);
+  const qs = await waehleQuellen({ titel: atEnd ? "PDFs anhängen" : "Seiten aus PDF einfügen", knopf: atEnd ? "Anhängen" : "Einfügen", mehrere: true, tabs: otherTabs() });
+  if (!qs) return;
+  const at = atEnd ? session.state.pages.length : viewer.currentIndex + 1;
+  const bar = qs.some((q) => "pfad" in q) ? progress("Pläne werden aus dem Bauportal geladen", false) : null;
+  try {
+    const list: { bytes: Uint8Array; name: string }[] = [];
+    for (const q of qs) {
+      if ("datei" in q) list.push({ bytes: await readFile(q.datei), name: baseName(q.datei) });
+      else if ("pfad" in q) list.push({ bytes: await planPdf(q.pfad), name: q.name });
+      else list.push({ bytes: await buildPdf(q.tab.session.state, { from: q.tab.session, protect: false }), name: q.tab.name });
+    }
+    bar?.close();
+    await insertSources(list, at);
+  } catch (e) {
+    bar?.close();
+    await alertBox("Einfügen fehlgeschlagen", e instanceof ExportError ? e.message : String(e));
+  }
 }
 
 async function insertFiles(files: File[], at: number) {

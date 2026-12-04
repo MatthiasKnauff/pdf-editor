@@ -28,7 +28,9 @@ PDF-Viewer und -Editor für Windows – mit Zusatzfunktionen für Architekten (M
 
 **Bauportal:** Pläne aus dem Bauportal (und dem Partnerportal) mit „Im PDF-Editor“ öffnen und hier kommentieren – Stift, Marker, Pfeil, Rechteck, Kreis, Wolke, Haken, Kreuz und Text gehen sofort als Skizzenstriche ins Bauportal, die Striche der anderen erscheinen nach wenigen Sekunden (nur ansehen). Der Link `pdfeditor://open?u=…` enthält einen Schlüssel nur für diesen einen Plan; Messungen, Stempel usw. bleiben im Editor
 
-**Bauportal in der Seitenleiste:** einmal verbinden (im Browser mit Prüfzahl bestätigen), dann Projekt wählen: oben die aktuellen Pläne (neuester Stand je Plan), darunter ältere Stände, dann alle Dateien des Projektordners; PDFs öffnen sich per Doppelklick; Einladungen zum Skizzieren erscheinen als Hinweis mit „Öffnen“. Die Verbindung gilt 30 Tage ab der letzten Nutzung und lässt sich im Bauportal unter „Mein Konto“ trennen
+**Bauportal in der Seitenleiste:** einmal verbinden (im Browser mit Prüfzahl bestätigen), dann Projekt wählen: oben die aktuellen Pläne (neuester Stand je Plan), darunter ältere Stände, dann alle Dateien des Projektordners; PDFs öffnen sich per Doppelklick; Einladungen zum Skizzieren erscheinen als Hinweis mit „Öffnen“. Die Verbindung gilt 30 Tage ab der letzten Nutzung und lässt sich im Bauportal unter „Mein Konto“ trennen. Verbunden fragen auch Öffnen, Zusammenfügen, PDF einfügen und der Planvergleich das Bauportal (dort: andere Stände desselben Plans zuerst); Einfügen und Planvergleich nehmen auch ein anderes geöffnetes Register.
+
+**Altes Bauportal (vorläufig):** in der PDF-Ansicht ⋯ → „Im PDF-Editor öffnen“ – Skizzen gehen wie beim Neuaufbau hin und her; der Link gilt einen Arbeitstag.
 
 **Plan:** Maßstab je Seite (1:1 … 1:5000 oder kalibrieren), Längen- und Flächenmessung (mit Umfang), Planvergleich alter/neuer Stand
 

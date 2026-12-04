@@ -2,10 +2,12 @@
 
 import type { Session } from "../core/session";
 import type { PageRef } from "../core/types";
-import { baseName, pickPdf, readFile, pickSavePath, writeFile } from "../core/io";
+import { baseName, readFile, pickSavePath, writeFile } from "../core/io";
 import { closePdf, openPdf, renderTile, PasswordRequired } from "../core/engine";
 import { PageViewport } from "../core/viewport";
 import { el, modal, progress, promptBox, toast } from "../ui/dialog";
+import { planPdf } from "./portalPanel";
+import { waehleQuellen, type OpenTab } from "./quelle";
 
 const MAX_SIDE = 5000;
 
@@ -45,15 +47,44 @@ async function renderFull(doc: number, page: number, vp: PageViewport, rot: numb
   return ctx.getImageData(0, 0, W, H);
 }
 
-async function openOther(): Promise<{ doc: number; pages: { bbox: [number, number, number, number]; rotate: number }[]; name: string } | null> {
-  const path = await pickPdf("Neuen Planstand wählen");
-  if (!path) return null;
-  const bytes = await readFile(path);
+/** Der andere Stand: ein geöffnetes Register oder ein eigens geöffnetes PDF; zeichnet eine Seite auf die gewünschte Breite */
+interface Other {
+  name: string;
+  pages: number;
+  render(page: number, width: number): Promise<ImageData>;
+  close(): void;
+}
+
+/** Ein geöffnetes Register als anderer Stand */
+function tabOther(t: OpenTab): Other {
+  const pages = t.session.state.pages;
+  return {
+    name: t.name,
+    pages: pages.length,
+    async render(i, width) {
+      const ref = pages[i]!;
+      const r = await t.session.renderPage(ref, width / t.session.viewport(ref, 1).width, { maxSide: MAX_SIDE });
+      return r.canvas.getContext("2d")!.getImageData(0, 0, r.canvas.width, r.canvas.height);
+    },
+    close() {},
+  };
+}
+
+async function pdfOther(bytes: Uint8Array, name: string): Promise<Other | null> {
   let password: string | undefined;
   for (;;) {
     try {
       const d = await openPdf(bytes, password);
-      return { ...d, name: baseName(path) };
+      return {
+        name,
+        pages: d.pages.length,
+        render(i, width) {
+          const pb = d.pages[i]!;
+          const vp1 = new PageViewport(pb.bbox, pb.rotate, 1);
+          return renderFull(d.doc, i, new PageViewport(pb.bbox, pb.rotate, width / vp1.width), 0);
+        },
+        close: () => void closePdf(d.doc),
+      };
     } catch (e) {
       if (!(e instanceof PasswordRequired)) throw e;
       const pw = await promptBox("Passwort", "Diese Datei ist geschützt. Passwort:", "", { type: "password" });
@@ -63,22 +94,37 @@ async function openOther(): Promise<{ doc: number; pages: { bbox: [number, numbe
   }
 }
 
-export async function comparePlans(session: Session, currentIndex: number, onInsert: (ref: PageRef, dataUrl: string) => void) {
+/** Den anderen Stand wählen (gemeinsames Fenster: Register, Bauportal, Datei) und öffnen */
+async function pickOther(current: string, tabs: OpenTab[]): Promise<Other | null> {
+  const q = (await waehleQuellen({ titel: "Planvergleich – anderen Stand wählen", knopf: "Vergleichen", tabs, aktuell: current }))?.[0];
+  if (!q) return null;
+  if ("tab" in q) return tabOther(q.tab);
+  if ("datei" in q) return pdfOther(await readFile(q.datei), baseName(q.datei));
+  const prog = progress("Planvergleich", false);
+  prog.set(0, 1, "Plan wird aus dem Bauportal geladen …");
+  try {
+    return await pdfOther(await planPdf(q.pfad), q.name);
+  } finally {
+    prog.close();
+  }
+}
+
+export async function comparePlans(session: Session, currentIndex: number, tabs: OpenTab[], onInsert: (ref: PageRef, dataUrl: string) => void) {
   const refA = session.state.pages[currentIndex];
   if (!refA || refA.src === -1) {
     toast("Bitte eine Planseite anzeigen (alter Stand).", "info");
     return;
   }
-  const other = await openOther().catch((e) => {
-    toast(String(e), "error");
+  const other = await pickOther(session.name, tabs).catch((e) => {
+    toast(String(e instanceof Error ? e.message : e), "error");
     return null;
   });
   if (!other) return;
   let pageB = 0;
-  if (other.pages.length > 1) {
-    const v = await promptBox("Planvergleich", `Welche Seite aus „${other.name}“ (1–${other.pages.length})?`, String(Math.min(currentIndex + 1, other.pages.length)));
-    if (v === null) return void closePdf(other.doc);
-    pageB = Math.min(other.pages.length, Math.max(1, parseInt(v, 10) || 1)) - 1;
+  if (other.pages > 1) {
+    const v = await promptBox("Planvergleich", `Welche Seite aus „${other.name}“ (1–${other.pages})?`, String(Math.min(currentIndex + 1, other.pages)));
+    if (v === null) return other.close();
+    pageB = Math.min(other.pages, Math.max(1, parseInt(v, 10) || 1)) - 1;
   }
 
   const prog = progress("Planvergleich", false);
@@ -90,10 +136,7 @@ export async function comparePlans(session: Session, currentIndex: number, onIns
     const imgA = a.canvas.getContext("2d")!.getImageData(0, 0, a.canvas.width, a.canvas.height);
     prog.set(1, 3, "Neuer Stand wird gezeichnet …");
     // neuen Stand auf gleiche Breite bringen
-    const pb = other.pages[pageB];
-    const vpB1 = new PageViewport(pb.bbox, pb.rotate, 1);
-    const vpB = new PageViewport(pb.bbox, pb.rotate, imgA.width / vpB1.width);
-    const imgB = await renderFull(other.doc, pageB, vpB, 0);
+    const imgB = await other.render(pageB, imgA.width);
     prog.set(2, 3, "Unterschiede werden berechnet …");
     prog.close();
     showCompare(imgA, imgB, `${session.name} S. ${currentIndex + 1}`, `${other.name} S. ${pageB + 1}`, (dataUrl) => onInsert(refA, dataUrl));
@@ -101,7 +144,7 @@ export async function comparePlans(session: Session, currentIndex: number, onIns
     prog.close();
     toast("Planvergleich fehlgeschlagen: " + String(e), "error");
   } finally {
-    void closePdf(other.doc);
+    other.close();
   }
 }
 

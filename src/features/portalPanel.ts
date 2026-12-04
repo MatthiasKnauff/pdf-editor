@@ -6,18 +6,99 @@
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { onSettings, saveSettings, settings } from "../core/settings";
-import { PortalError, json } from "./bauportal";
+import { PortalError, json, loadPlan } from "./bauportal";
 import { el } from "../ui/dialog";
 import { icon } from "../ui/icons";
 
 interface Projekt { id: string; nummer: string; name: string; archiviert: boolean }
 interface Eintrag { name: string; ordner: boolean; groesse: number; geaendert: string }
 interface Einladung { id: string; projekt: string; pfad: string; name: string; von: string; zeit: string }
-interface Stand { index: string; pfad: string; geaendert: string }
-interface Plan { nr: string; titel: string; gewerk: string; staende: Stand[] }
+export interface Stand { index: string; pfad: string; geaendert: string }
+export interface Plan { nr: string; titel: string; gewerk: string; staende: Stand[] }
 
 const base = () => settings().portalUrl.replace(/\/+$/, "");
 const token = () => settings().portalToken;
+
+/** Pläne eines Projekts, je Plan der neueste Stand zuerst; ohne Verbindung oder Projekt null */
+export async function projektPlaene(projekt = settings().portalProjekt): Promise<Plan[] | null> {
+  if (!token() || !projekt) return null;
+  return (await json<{ plaene: Plan[] }>("GET", `${base()}/pdfeditor/konto/plaene?projekt=${encodeURIComponent(projekt)}`, undefined, token())).plaene;
+}
+
+/** Verbunden und ein Projekt gewählt? (sonst gibt es nichts aus dem Bauportal zu wählen) */
+export const projektGewaehlt = () => !!token() && !!settings().portalProjekt;
+
+/** Schlüssel ungültig (getrennt oder abgelaufen): zurück auf „Verbinden“ */
+export function verloren(e: unknown) {
+  if (e instanceof PortalError && e.status === 401) {
+    saveSettings({ portalToken: "", portalWer: "" });
+    return true;
+  }
+  return false;
+}
+
+/** Inhalt eines Ordners im Projekt als Baum (Ordner klappen auf und laden erst dann); pdf: was eine PDF-Zeile tut */
+export async function ordnerBaum(projekt: string, pfad: string, host: HTMLElement, pdf: (row: HTMLElement, pfad: string) => void) {
+  const wait = el("div", { class: "side-hint" }, "Wird geladen …");
+  host.append(wait);
+  let list: Eintrag[];
+  try {
+    list = (await json<{ eintraege: Eintrag[] }>("GET", `${base()}/pdfeditor/konto/liste?projekt=${encodeURIComponent(projekt)}&pfad=${encodeURIComponent(pfad)}`, undefined, token())).eintraege;
+  } catch (e) {
+    wait.remove();
+    if (!verloren(e)) host.append(el("div", { class: "side-hint" }, e instanceof Error ? e.message : String(e)));
+    return;
+  }
+  wait.remove();
+  list.sort((a, b) => Number(b.ordner) - Number(a.ordner) || a.name.localeCompare(b.name, "de", { numeric: true }));
+  if (!list.length) host.append(el("div", { class: "side-hint" }, "Leer"));
+  for (const x of list) {
+    const path = pfad ? `${pfad}/${x.name}` : x.name;
+    const isPdf = !x.ordner && /\.pdf$/i.test(x.name);
+    const row = el("div", { class: "pt-row" + (x.ordner ? " dir" : isPdf ? " pdf" : " other"), title: path }, icon(x.ordner ? "folderOpen" : isPdf ? "fileText" : "files", 14), el("span", {}, x.name));
+    host.append(row);
+    if (x.ordner) {
+      const kids = el("div", { class: "pt-kids hidden" });
+      host.append(kids);
+      let loaded = false;
+      row.onclick = () => {
+        kids.classList.toggle("hidden");
+        row.classList.toggle("open", !kids.classList.contains("hidden"));
+        if (!loaded) {
+          loaded = true;
+          void ordnerBaum(projekt, path, kids, pdf);
+        }
+      };
+    } else if (isPdf) pdf(row, path);
+  }
+}
+
+/** Abschnitt mit Kopfzeile zum Auf- und Zuklappen; der Inhalt kann beim ersten Aufklappen geladen werden */
+export function abschnitt(host: HTMLElement, titel: string, offen: boolean, laden?: (kids: HTMLElement) => void) {
+  const kopf = el("div", { class: "pt-section" + (offen ? " open" : "") }, icon("chevronRight", 12), el("span", {}, titel));
+  const kids = el("div", { class: "pt-section-kids" + (offen ? "" : " hidden") });
+  host.append(kopf, kids);
+  let geladen = offen;
+  if (offen && laden) laden(kids);
+  kopf.onclick = () => {
+    kids.classList.toggle("hidden");
+    kopf.classList.toggle("open", !kids.classList.contains("hidden"));
+    if (!geladen && laden) laden(kids);
+    geladen = true;
+  };
+  return kids;
+}
+
+/** Plan-Link einer Datei im Projektordner (derselbe Weg wie der Knopf im Bauportal) */
+export async function planLink(projekt: string, pfad: string) {
+  const r = await json<{ adresse: string }>("POST", `${base()}/pdfeditor/konto/oeffnen`, { projekt, pfad }, token());
+  return `pdfeditor://open?u=${encodeURIComponent(r.adresse)}`;
+}
+
+/** PDF einer Datei aus dem gewählten Projekt (z. B. für den Planvergleich) */
+export async function planPdf(pfad: string): Promise<Uint8Array> {
+  return (await loadPlan(await planLink(settings().portalProjekt, pfad))).pdf;
+}
 
 export class PortalPanel {
   readonly el = el("div", { class: "side-body portal" });
@@ -37,15 +118,6 @@ export class PortalPanel {
     this.render();
     window.setInterval(() => void this.checkInvites(), 60_000);
     void this.checkInvites();
-  }
-
-  /** Schlüssel ungültig (getrennt oder abgelaufen): zurück auf „Verbinden“ */
-  private lost(e: unknown) {
-    if (e instanceof PortalError && e.status === 401) {
-      saveSettings({ portalToken: "", portalWer: "" });
-      return true;
-    }
-    return false;
   }
 
   private render() {
@@ -119,7 +191,7 @@ export class PortalPanel {
     try {
       await this.loadProjects();
     } catch (e) {
-      if (this.lost(e)) return;
+      if (verloren(e)) return;
       tree.replaceChildren(el("div", { class: "side-hint" }, `Bauportal nicht erreichbar: ${e instanceof Error ? e.message : String(e)}`));
       return;
     }
@@ -144,9 +216,9 @@ export class PortalPanel {
     let plaene: Plan[] = [];
     let fehler = "";
     try {
-      plaene = (await json<{ plaene: Plan[] }>("GET", `${base()}/pdfeditor/konto/plaene?projekt=${encodeURIComponent(projekt)}`, undefined, token())).plaene;
+      plaene = (await projektPlaene(projekt)) ?? [];
     } catch (e) {
-      if (this.lost(e)) return;
+      if (verloren(e)) return;
       fehler = e instanceof Error ? e.message : String(e);
     }
     wait.remove();
@@ -156,76 +228,20 @@ export class PortalPanel {
       row.ondblclick = () => void this.openPlan(projekt, s.pfad);
       return row;
     };
-    const aktuell = this.section(host, `Aktuelle Pläne (${plaene.length})`, true);
+    const aktuell = abschnitt(host, `Aktuelle Pläne (${plaene.length})`, true);
     if (fehler) aktuell.append(el("div", { class: "side-hint" }, fehler));
     else if (!plaene.length) aktuell.append(el("div", { class: "side-hint" }, "Keine Pläne im Projektordner"));
     for (const p of plaene) aktuell.append(stand(p, p.staende[0]!));
     const alt = plaene.flatMap((p) => p.staende.slice(1).map((s) => stand(p, s)));
-    if (alt.length) this.section(host, `Ältere Stände (${alt.length})`, false).append(...alt);
-    this.section(host, "Alle Dateien", false, (kids) => void this.folder(projekt, "", kids));
-  }
-
-  /** Abschnitt mit Kopfzeile zum Auf- und Zuklappen; der Inhalt kann beim ersten Aufklappen geladen werden */
-  private section(host: HTMLElement, titel: string, offen: boolean, laden?: (kids: HTMLElement) => void) {
-    const kopf = el("div", { class: "pt-section" + (offen ? " open" : "") }, icon("chevronRight", 12), el("span", {}, titel));
-    const kids = el("div", { class: "pt-section-kids" + (offen ? "" : " hidden") });
-    host.append(kopf, kids);
-    let geladen = offen;
-    if (offen && laden) laden(kids);
-    kopf.onclick = () => {
-      kids.classList.toggle("hidden");
-      kopf.classList.toggle("open", !kids.classList.contains("hidden"));
-      if (!geladen && laden) laden(kids);
-      geladen = true;
-    };
-    return kids;
-  }
-
-  /** Inhalt eines Ordners als Liste; Ordner klappen auf, PDFs öffnen sich mit Doppelklick, andere Dateien grau */
-  private async folder(projekt: string, pfad: string, host: HTMLElement) {
-    const wait = el("div", { class: "side-hint" }, "Wird geladen …");
-    host.append(wait);
-    let list: Eintrag[];
-    try {
-      list = (await json<{ eintraege: Eintrag[] }>("GET", `${base()}/pdfeditor/konto/liste?projekt=${encodeURIComponent(projekt)}&pfad=${encodeURIComponent(pfad)}`, undefined, token())).eintraege;
-    } catch (e) {
-      wait.remove();
-      if (this.lost(e)) return;
-      host.append(el("div", { class: "side-hint" }, e instanceof Error ? e.message : String(e)));
-      return;
-    }
-    wait.remove();
-    list.sort((a, b) => Number(b.ordner) - Number(a.ordner) || a.name.localeCompare(b.name, "de", { numeric: true }));
-    if (!list.length) host.append(el("div", { class: "side-hint" }, "Leer"));
-    for (const x of list) {
-      const path = pfad ? `${pfad}/${x.name}` : x.name;
-      const pdf = !x.ordner && /\.pdf$/i.test(x.name);
-      const row = el("div", { class: "pt-row" + (x.ordner ? " dir" : pdf ? " pdf" : " other"), title: path }, icon(x.ordner ? "folderOpen" : pdf ? "fileText" : "files", 14), el("span", {}, x.name));
-      host.append(row);
-      if (x.ordner) {
-        const kids = el("div", { class: "pt-kids hidden" });
-        host.append(kids);
-        let loaded = false;
-        row.onclick = () => {
-          kids.classList.toggle("hidden");
-          row.classList.toggle("open", !kids.classList.contains("hidden"));
-          if (!loaded) {
-            loaded = true;
-            void this.folder(projekt, path, kids);
-          }
-        };
-      } else if (pdf) {
-        row.ondblclick = () => void this.openPlan(projekt, path);
-      }
-    }
+    if (alt.length) abschnitt(host, `Ältere Stände (${alt.length})`, false).append(...alt);
+    abschnitt(host, "Alle Dateien", false, (kids) => void ordnerBaum(projekt, "", kids, (row, p) => (row.ondblclick = () => void this.openPlan(projekt, p))));
   }
 
   private async openPlan(projekt: string, pfad: string) {
     try {
-      const r = await json<{ adresse: string }>("POST", `${base()}/pdfeditor/konto/oeffnen`, { projekt, pfad }, token());
-      await this.open(`pdfeditor://open?u=${encodeURIComponent(r.adresse)}`);
+      await this.open(await planLink(projekt, pfad));
     } catch (e) {
-      if (!this.lost(e)) throw e;
+      if (!verloren(e)) throw e;
     }
   }
 
@@ -241,7 +257,7 @@ export class PortalPanel {
       if (!this.projekte.length) await this.loadProjects(); // für den Projektnamen im Hinweis
       list = (await json<{ einladungen: Einladung[] }>("GET", `${base()}/pdfeditor/konto/einladungen`, undefined, token())).einladungen;
     } catch (e) {
-      this.lost(e);
+      verloren(e);
       return;
     }
     for (const x of list) if (!this.shown.has(x.id)) this.invite(x);

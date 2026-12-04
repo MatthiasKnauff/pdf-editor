@@ -343,3 +343,6 @@ kbd { background: #f3f3f3; border: 1px solid #d0d0d0; border-bottom-width: 2px; 
 .portal-invite { width: 300px; background: #fff; border: 1px solid #c9d6ea; border-left: 4px solid #0e8a7e; border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.15); padding: 10px 12px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
 .pi-title { display: flex; align-items: center; gap: 6px; font-weight: 600; color: #0e8a7e; }
 .pi-btns { display: flex; justify-content: flex-end; gap: 6px; }
+.cmp-pick-list { min-width: 460px; max-height: 60vh; overflow-y: auto; }
+.cmp-pick-list .pt-section { cursor: default; }
+.pt-row.cmp-pick.sel { background: #d6e6fa; }
