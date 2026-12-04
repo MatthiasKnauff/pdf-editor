@@ -201,6 +201,11 @@ export class Tools {
     if (neu) this.viewer.redrawAnnots(pv.ref.id);
   }
 
+  /** von außen (Einfügen, Duplizieren): diese Anmerkungen wählen */
+  waehleAlle(pageId: string, ids: string[]) {
+    this.waehleMehr(pageId, ids);
+  }
+
   /** mehrere wählen – eine allein wird die gewöhnliche Auswahl (mit Griffen) */
   private waehleMehr(pageId: string, ids: string[]) {
     if (ids.length === 1) return this.select(pageId, ids[0]);

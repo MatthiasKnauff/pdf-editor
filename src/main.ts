@@ -1242,10 +1242,11 @@ function pageMenu(ids: string[], x: number, y: number) {
 let clip: Annot[] = [];
 
 function copySelected() {
-  const a = tools.selected();
-  if (!a) return false;
-  clip = [structuredClone(a)];
-  toast("Kopiert", "info", 1200);
+  const m = tools.mehr;
+  const liste = m ? session.annotsOf(m.pageId).filter((a) => m.ids.includes(a.id)) : [tools.selected()].filter((a): a is Annot => !!a);
+  if (!liste.length) return false;
+  clip = liste.map((a) => structuredClone(a));
+  toast(liste.length > 1 ? `${liste.length} Anmerkungen kopiert` : "Kopiert", "info", 1200);
   return true;
 }
 
@@ -1254,15 +1255,17 @@ function pasteAnnots(pageId?: string) {
   const ref = pageId ? session.pageOf(pageId) : currentRef();
   if (!ref) return;
   // leicht versetzt, damit die Kopie sichtbar ist
-  const added = clip.map((a) => ({ ...moveAnnot(a, 12, -12), id: uid("a"), created: new Date().toISOString(), modified: undefined }));
+  // eine Kopie ist ein neuer Strich: ohne die Kennung des Bauportals des Originals
+  const added = clip.map((a) => ({ ...moveAnnot(a, 12, -12), id: uid("a"), created: new Date().toISOString(), modified: undefined, remote: undefined }));
   clip = added.map((a) => structuredClone(a));
   session.setAnnots(ref.id, [...session.annotsOf(ref.id), ...added]);
-  tools.select(ref.id, added[added.length - 1].id);
+  tools.waehleAlle(ref.id, added.map((a) => a.id));
 }
 
 function duplicateSelected() {
-  if (!tools.selection || !copySelected()) return;
-  pasteAnnots(tools.selection.pageId);
+  const pageId = tools.selection?.pageId ?? tools.mehr?.pageId;
+  if (!pageId || !copySelected()) return;
+  pasteAnnots(pageId);
 }
 
 function reorder(front: boolean) {
@@ -1369,9 +1372,14 @@ function onPageContextMenu(e: MouseEvent) {
   }
   // 2. Anmerkung
   const a = ro ? null : tools.annotAt(pv, pdf);
-  if (a && tools.mehr?.pageId === pv.ref.id && tools.mehr.ids.includes(a.id)) {   // mehrere gewählt: gemeinsam löschen
+  if (a && tools.mehr?.pageId === pv.ref.id && tools.mehr.ids.includes(a.id)) {   // mehrere gewählt: gemeinsam kopieren oder löschen
     const n = tools.mehr.ids.length;
-    showMenu([{ label: `${n} Anmerkungen löschen`, icon: "trash", hint: "Entf", danger: true, run: () => tools.deleteSelected() }], e.clientX, e.clientY);
+    showMenu([
+      { label: "Kopieren", icon: "copy", hint: "Strg+C", run: () => copySelected() },
+      { label: "Duplizieren", icon: "files", hint: "Strg+D", run: () => duplicateSelected() },
+      "-",
+      { label: `${n} Anmerkungen löschen`, icon: "trash", hint: "Entf", danger: true, run: () => tools.deleteSelected() },
+    ], e.clientX, e.clientY);
     return;
   }
   if (a) {
@@ -1469,9 +1477,9 @@ window.addEventListener("keydown", (e) => {
   if (ctrl && k === "f") return e.preventDefault(), search.show();
   if (e.key === "F3") return e.preventDefault(), search.step(e.shiftKey ? -1 : 1);
   if (isTyping(e)) return;
-  if (ctrl && k === "c" && !window.getSelection()?.toString() && tools.selection) return e.preventDefault(), void copySelected();
+  if (ctrl && k === "c" && !window.getSelection()?.toString() && (tools.selection || tools.mehr)) return e.preventDefault(), void copySelected();
   if (ctrl && k === "v" && clip.length && !session.readOnly) return e.preventDefault(), pasteAnnots();
-  if (ctrl && k === "d" && tools.selection) return e.preventDefault(), duplicateSelected();
+  if (ctrl && k === "d" && (tools.selection || tools.mehr)) return e.preventDefault(), duplicateSelected();
   if (ctrl && k === "z" && !e.shiftKey) return e.preventDefault(), session.undo();
   if (ctrl && (k === "y" || (k === "z" && e.shiftKey))) return e.preventDefault(), session.redo();
   if (ctrl && (k === "+" || k === "=")) return e.preventDefault(), zoomStep(1);
