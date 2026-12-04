@@ -1,0 +1,229 @@
+// Bauportal in der Seitenleiste (Wunsch 04.12.2026): mit dem Bauportal verbinden, Projekt wählen, alle Dateien des Projekts sehen,
+// PDFs öffnen (Skizzen gehen wie beim Knopf im Bauportal hin und her) – und ein Hinweis, wenn jemand zum Skizzieren einlädt.
+// Verbinden: Der Editor holt einen Vorgang, öffnet das Bauportal im Browser; dort bestätigt die angemeldete Person (Prüfzahl auf
+// beiden Seiten). Der Schlüssel gilt 30 Tage ab der letzten Nutzung und lässt sich unter „Mein Konto“ im Bauportal trennen.
+
+import { invoke } from "@tauri-apps/api/core";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { onSettings, saveSettings, settings } from "../core/settings";
+import { PortalError, json } from "./bauportal";
+import { el } from "../ui/dialog";
+import { icon } from "../ui/icons";
+
+interface Projekt { id: string; nummer: string; name: string; archiviert: boolean }
+interface Eintrag { name: string; ordner: boolean; groesse: number; geaendert: string }
+interface Einladung { id: string; projekt: string; pfad: string; name: string; von: string; zeit: string }
+
+const base = () => settings().portalUrl.replace(/\/+$/, "");
+const token = () => settings().portalToken;
+
+export class PortalPanel {
+  readonly el = el("div", { class: "side-body portal" });
+  private projekte: Projekt[] = [];
+  private polling = 0;
+  private shown = new Set<string>();
+  /** Stand der Verbindung, für den das Bild gerade gezeichnet ist (andere Einstellungen bauen es nicht neu) */
+  private drawnFor: string | null = null;
+
+  /** open: Plan-Link pdfeditor://open?u=… im Editor öffnen (derselbe Weg wie der Knopf im Bauportal) */
+  constructor(private open: (link: string) => Promise<void>) {
+    onSettings(() => {
+      if (token() === this.drawnFor) return;
+      this.render();
+      void this.checkInvites();
+    });
+    this.render();
+    window.setInterval(() => void this.checkInvites(), 60_000);
+    void this.checkInvites();
+  }
+
+  /** Schlüssel ungültig (getrennt oder abgelaufen): zurück auf „Verbinden“ */
+  private lost(e: unknown) {
+    if (e instanceof PortalError && e.status === 401) {
+      saveSettings({ portalToken: "", portalWer: "" });
+      return true;
+    }
+    return false;
+  }
+
+  private render() {
+    clearInterval(this.polling);
+    this.drawnFor = token();
+    if (!token()) return this.renderConnect();
+    void this.renderConnected();
+  }
+
+  // ---------- nicht verbunden ----------
+  private renderConnect(note = "") {
+    const url = el("input", { type: "url", class: "side-search", value: settings().portalUrl, title: "Adresse des Bauportals" }) as HTMLInputElement;
+    const btn = el("button", { class: "btn primary" }, "Mit dem Bauportal verbinden");
+    const msg = el("div", { class: "side-hint" }, note);
+    btn.onclick = () => void this.connect(url.value.trim(), btn, msg);
+    this.el.replaceChildren(
+      el("p", { class: "side-hint" }, "Nach dem Verbinden siehst du hier deine Projekte und alle Dateien und wirst benachrichtigt, wenn dich jemand zum Skizzieren einlädt."),
+      el("label", { class: "side-hint" }, "Adresse"),
+      url,
+      btn,
+      msg,
+    );
+  }
+
+  private async connect(url: string, btn: HTMLButtonElement, msg: HTMLElement) {
+    if (!/^https?:\/\//i.test(url)) return void (msg.textContent = "Bitte die Adresse des Bauportals angeben (https://…).");
+    saveSettings({ portalUrl: url });
+    btn.disabled = true;
+    try {
+      const who = await invoke<string>("user_name").catch(() => "");
+      const v = await json<{ code: string; pruefzahl: string; adresse: string }>("POST", `${base()}/pdfeditor/verbinden`, { name: who ? `PDF-Editor (${who})` : "PDF-Editor" });
+      await openUrl(v.adresse);
+      const zahl = v.pruefzahl.replace(/(\d{3})(\d{3})/, "$1 $2");
+      const cancel = el("button", { class: "btn small" }, "Abbrechen");
+      cancel.onclick = () => this.render();
+      this.el.replaceChildren(
+        el("p", {}, "Im Browser hat sich das Bauportal geöffnet. Bitte dort anmelden und „Verbinden“ klicken."),
+        el("p", {}, "Dort muss dieselbe Prüfzahl stehen:"),
+        el("div", { class: "pruefzahl" }, zahl),
+        cancel,
+      );
+      // auf die Bestätigung warten (höchstens 5 Minuten, so lange gilt der Vorgang)
+      this.polling = window.setInterval(async () => {
+        try {
+          const r = await json<{ fertig: boolean; token?: string; wer?: string }>("GET", `${base()}/pdfeditor/verbinden/${encodeURIComponent(v.code)}`);
+          if (!r.fertig) return;
+          clearInterval(this.polling);
+          saveSettings({ portalToken: r.token!, portalWer: r.wer ?? "" });
+        } catch (e) {
+          clearInterval(this.polling);
+          this.renderConnect(e instanceof Error ? e.message : String(e));
+        }
+      }, 2000);
+    } catch (e) {
+      btn.disabled = false;
+      msg.textContent = `Verbinden fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
+
+  // ---------- verbunden: Projekt wählen, Ordnerbaum ----------
+  private async renderConnected() {
+    const off = el("button", { class: "link-btn", title: "Verbindung dieses Editors zum Bauportal trennen" }, "Trennen");
+    off.onclick = async () => {
+      await json("DELETE", `${base()}/pdfeditor/konto`, undefined, token()).catch(() => undefined);
+      saveSettings({ portalToken: "", portalWer: "" });
+    };
+    const head = el("div", { class: "portal-head" }, icon("portal", 14), el("span", {}, `Verbunden als ${settings().portalWer || "…"}`), off);
+    const select = el("select", { class: "side-search" }) as HTMLSelectElement;
+    const tree = el("div", { class: "portal-tree" });
+    this.el.replaceChildren(head, select, tree);
+    try {
+      await this.loadProjects();
+    } catch (e) {
+      if (this.lost(e)) return;
+      tree.replaceChildren(el("div", { class: "side-hint" }, `Bauportal nicht erreichbar: ${e instanceof Error ? e.message : String(e)}`));
+      return;
+    }
+    select.append(el("option", { value: "" }, "Projekt wählen …"));
+    for (const p of this.projekte) select.append(el("option", { value: p.id }, [p.nummer, p.name].filter(Boolean).join(" · ") + (p.archiviert ? " (Archiv)" : "")));
+    select.value = this.projekte.some((p) => p.id === settings().portalProjekt) ? settings().portalProjekt : "";
+    const show = () => {
+      tree.replaceChildren();
+      if (select.value) void this.folder(select.value, "", tree);
+    };
+    select.onchange = () => {
+      saveSettings({ portalProjekt: select.value });
+      show();
+    };
+    show();
+  }
+
+  /** Inhalt eines Ordners als Liste; Ordner klappen auf, PDFs öffnen sich mit Doppelklick, andere Dateien grau */
+  private async folder(projekt: string, pfad: string, host: HTMLElement) {
+    const wait = el("div", { class: "side-hint" }, "Wird geladen …");
+    host.append(wait);
+    let list: Eintrag[];
+    try {
+      list = (await json<{ eintraege: Eintrag[] }>("GET", `${base()}/pdfeditor/konto/liste?projekt=${encodeURIComponent(projekt)}&pfad=${encodeURIComponent(pfad)}`, undefined, token())).eintraege;
+    } catch (e) {
+      wait.remove();
+      if (this.lost(e)) return;
+      host.append(el("div", { class: "side-hint" }, e instanceof Error ? e.message : String(e)));
+      return;
+    }
+    wait.remove();
+    list.sort((a, b) => Number(b.ordner) - Number(a.ordner) || a.name.localeCompare(b.name, "de", { numeric: true }));
+    if (!list.length) host.append(el("div", { class: "side-hint" }, "Leer"));
+    for (const x of list) {
+      const path = pfad ? `${pfad}/${x.name}` : x.name;
+      const pdf = !x.ordner && /\.pdf$/i.test(x.name);
+      const row = el("div", { class: "pt-row" + (x.ordner ? " dir" : pdf ? " pdf" : " other"), title: path }, icon(x.ordner ? "folderOpen" : pdf ? "fileText" : "files", 14), el("span", {}, x.name));
+      host.append(row);
+      if (x.ordner) {
+        const kids = el("div", { class: "pt-kids hidden" });
+        host.append(kids);
+        let loaded = false;
+        row.onclick = () => {
+          kids.classList.toggle("hidden");
+          row.classList.toggle("open", !kids.classList.contains("hidden"));
+          if (!loaded) {
+            loaded = true;
+            void this.folder(projekt, path, kids);
+          }
+        };
+      } else if (pdf) {
+        row.ondblclick = () => void this.openPlan(projekt, path);
+      }
+    }
+  }
+
+  private async openPlan(projekt: string, pfad: string) {
+    try {
+      const r = await json<{ adresse: string }>("POST", `${base()}/pdfeditor/konto/oeffnen`, { projekt, pfad }, token());
+      await this.open(`pdfeditor://open?u=${encodeURIComponent(r.adresse)}`);
+    } catch (e) {
+      if (!this.lost(e)) throw e;
+    }
+  }
+
+  private async loadProjects() {
+    this.projekte = (await json<{ projekte: Projekt[] }>("GET", `${base()}/pdfeditor/konto/projekte`, undefined, token())).projekte;
+  }
+
+  // ---------- Einladungen zum Skizzieren: kleines Hinweisfenster ----------
+  private async checkInvites() {
+    if (!token()) return;
+    let list: Einladung[];
+    try {
+      if (!this.projekte.length) await this.loadProjects(); // für den Projektnamen im Hinweis
+      list = (await json<{ einladungen: Einladung[] }>("GET", `${base()}/pdfeditor/konto/einladungen`, undefined, token())).einladungen;
+    } catch (e) {
+      this.lost(e);
+      return;
+    }
+    for (const x of list) if (!this.shown.has(x.id)) this.invite(x);
+  }
+
+  private invite(x: Einladung) {
+    this.shown.add(x.id);
+    const p = this.projekte.find((q) => q.id === x.projekt);
+    const later = el("button", { class: "btn small" }, "Später");
+    const go = el("button", { class: "btn small primary" }, "Öffnen");
+    const box = el(
+      "div",
+      { class: "portal-invite", role: "alert" },
+      el("div", { class: "pi-title" }, icon("portal", 16), "Einladung zum Skizzieren"),
+      el("div", {}, `${x.von || "Jemand"} lädt dich ein: `, el("b", {}, x.name || x.pfad.split("/").pop() || "Plan"), p ? ` (${[p.nummer, p.name].filter(Boolean).join(" · ")})` : ""),
+      el("div", { class: "pi-btns" }, later, go),
+    );
+    let host = document.querySelector<HTMLElement>(".portal-invites");
+    if (!host) {
+      host = el("div", { class: "portal-invites" });
+      document.body.append(host);
+    }
+    host.append(box);
+    later.onclick = () => box.remove();
+    go.onclick = async () => {
+      box.remove();
+      await this.openPlan(x.projekt, x.pfad);
+      await json("POST", `${base()}/pdfeditor/konto/einladungen/${encodeURIComponent(x.id)}/erledigt`, {}, token()).catch(() => undefined);
+    };
+  }
+}

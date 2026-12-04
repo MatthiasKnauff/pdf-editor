@@ -73,8 +73,8 @@ async fn portal_bytes(url: String) -> Result<tauri::ipc::Response, String> {
 }
 
 #[tauri::command]
-async fn portal_json(method: String, url: String, body: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
-    portal::json(&method, &url, body).await
+async fn portal_json(method: String, url: String, body: Option<serde_json::Value>, token: Option<String>) -> Result<serde_json::Value, String> {
+    portal::json(&method, &url, body, token.as_deref()).await
 }
 
 // ---- Automatische Sicherung (Ordner im Programmprofil) ----

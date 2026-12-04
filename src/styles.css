@@ -127,7 +127,6 @@ input, select, textarea { font: inherit; color: inherit; }
 /* Startseite */
 .welcome { display: none; position: absolute; inset: 0; align-items: center; justify-content: center; background: var(--bg); z-index: 5; }
 .app.empty .welcome { display: flex; }
-.app.empty .side { display: none; }
 .welcome-box { text-align: center; width: 440px; }
 .welcome h1 { font-weight: 600; font-size: 26px; margin: 0 0 4px; }
 .btn.big { display: inline-flex; align-items: center; gap: 8px; padding: 10px 20px; font-size: 14px; margin: 16px 0 24px; }
@@ -315,3 +314,26 @@ kbd { background: #f3f3f3; border: 1px solid #d0d0d0; border-bottom-width: 2px; 
 .page svg.annots .note { pointer-events: visiblePainted; cursor: default; }
 .page svg.annots .note .note-pop { display: none; pointer-events: none; }
 .page svg.annots .note:hover .note-pop { display: inline; }
+
+/* Bauportal in der Seitenleiste */
+.side-body.portal { display: flex; flex-direction: column; gap: 6px; }
+.portal .btn { align-self: flex-start; }
+.portal-head { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #0e8a7e; }
+.portal-head span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.link-btn { border: 0; background: none; color: var(--accent-text); cursor: pointer; padding: 0; font-size: 12px; }
+.pruefzahl { font-size: 26px; font-weight: 700; letter-spacing: .08em; color: var(--accent-text); padding: 4px 0 8px; }
+.portal-tree { font-size: 12.5px; }
+.pt-row { user-select: none; display: flex; align-items: center; gap: 5px; padding: 3px 4px; border-radius: 4px; cursor: default; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pt-row:hover { background: #eef3fb; }
+.pt-row.dir { cursor: pointer; }
+.pt-row.pdf { cursor: pointer; }
+.pt-row.other { color: #9a9a9a; }
+.pt-row.other .icon { filter: grayscale(1); opacity: .6; }
+.pt-row span { overflow: hidden; text-overflow: ellipsis; }
+.pt-kids { padding-left: 14px; }
+.pt-kids.hidden { display: none; }
+/* Hinweisfenster: Einladung zum Skizzieren */
+.portal-invites { position: fixed; right: 16px; bottom: 40px; display: flex; flex-direction: column; gap: 8px; z-index: 60; }
+.portal-invite { width: 300px; background: #fff; border: 1px solid #c9d6ea; border-left: 4px solid #0e8a7e; border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.15); padding: 10px 12px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
+.pi-title { display: flex; align-items: center; gap: 6px; font-weight: 600; color: #0e8a7e; }
+.pi-btns { display: flex; justify-content: flex-end; gap: 6px; }

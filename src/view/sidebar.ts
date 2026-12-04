@@ -7,7 +7,7 @@ import { annotContents } from "../core/annotations";
 import { el } from "../ui/dialog";
 import { icon, type IconName } from "../ui/icons";
 
-export type SidePanel = "pages" | "bookmarks" | "comments" | "layers" | "attachments";
+export type SidePanel = "pages" | "bookmarks" | "comments" | "layers" | "attachments" | "portal";
 
 export interface SidebarHooks {
   /** aktuelle Sitzung und Seitenansicht des aktiven Registers */
@@ -18,6 +18,8 @@ export interface SidebarHooks {
   openAttachment(i: number): void;
   /** Breite wurde gezogen (Vorschaubilder neu zeichnen) */
   resized(): void;
+  /** Inhalt des Bereichs „Bauportal“ (behält seinen Zustand, wird nur einmal eingesetzt) */
+  portal(): HTMLElement;
 }
 
 const TYPE_ICON: Partial<Record<Annot["type"], IconName>> = {
@@ -48,6 +50,7 @@ export class Sidebar {
       ["comments", "messages", "Kommentare"],
       ["layers", "layers", "Ebenen"],
       ["attachments", "paperclip", "Anhänge"],
+      ["portal", "portal", "Bauportal"],
     ];
     const host = el("div", { class: "side-panels" });
     for (const [id, ic, label] of defs) {
@@ -61,6 +64,7 @@ export class Sidebar {
       this.panels.set(id, panel);
     }
     this.pagesHost = this.panels.get("pages")!;
+    this.panels.get("portal")!.append(hooks.portal());
     // Breite am rechten Rand ziehen
     const grip = el("div", { class: "side-grip", title: "Breite ziehen" });
     grip.addEventListener("pointerdown", (e) => {
@@ -126,11 +130,14 @@ export class Sidebar {
   refresh() {
     const s = this.hooks.session();
     const st = s.structure;
-    // nur sinnvolle Register zeigen
+    // nur sinnvolle Register zeigen; ohne Dokument (Startseite) nur das Bauportal
+    const open = s.isOpen;
+    this.tabs.get("pages")!.classList.toggle("hidden", !open);
+    this.tabs.get("comments")!.classList.toggle("hidden", !open);
     this.tabs.get("bookmarks")!.classList.toggle("hidden", !st.outline.length);
     this.tabs.get("layers")!.classList.toggle("hidden", !st.layers.length);
     this.tabs.get("attachments")!.classList.toggle("hidden", !st.attachments.length);
-    if (this.tabs.get(this.active)!.classList.contains("hidden")) return this.show("pages");
+    if (this.tabs.get(this.active)!.classList.contains("hidden")) return this.show(open ? "pages" : "portal");
     if (this.active === "bookmarks") this.renderBookmarks();
     if (this.active === "comments") this.renderComments();
     if (this.active === "layers") this.renderLayers();

@@ -37,8 +37,27 @@ function withId(base: string, id: string) {
   return u.href;
 }
 
-const json = <T>(method: "GET" | "POST" | "DELETE", url: string, body?: unknown) => invoke<T>("portal_json", { method, url, body: body ?? null });
-const bytes = async (url: string) => new Uint8Array(await invoke<ArrayBuffer>("portal_bytes", { url }));
+/** Fehler des Bauportals mit HTTP-Status (401: Verbindung getrennt, 404: Link abgelaufen) */
+export class PortalError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+/** Rust liefert Fehler als „Status|Meldung“ */
+function portalError(e: unknown): Error {
+  const m = /^(\d{3})\|([\s\S]*)$/.exec(String(e));
+  return m ? new PortalError(Number(m[1]), m[2]) : new Error(String(e));
+}
+export const json = <T>(method: "GET" | "POST" | "DELETE", url: string, body?: unknown, token?: string) =>
+  invoke<T>("portal_json", { method, url, body: body ?? null, token: token ?? null }).catch((e) => {
+    throw portalError(e);
+  });
+const bytes = async (url: string) =>
+  new Uint8Array(
+    await invoke<ArrayBuffer>("portal_bytes", { url }).catch((e) => {
+      throw portalError(e);
+    }),
+  );
 
 /** Plan laden: Beschreibung (Adressen relativ zur Beschreibung) und PDF */
 export async function loadPlan(link: string): Promise<{ plan: Plan; pdf: Uint8Array }> {

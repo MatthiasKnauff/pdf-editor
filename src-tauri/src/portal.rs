@@ -27,14 +27,16 @@ pub fn checked(url: &str) -> Result<reqwest::Url, String> {
     }
 }
 
-/// Fehlermeldung des Bauportals ({ fehler: "…" }) oder der HTTP-Status
+/// Fehler als „Status|Meldung“: Meldung des Bauportals ({ fehler: "…" }) oder der HTTP-Status.
+/// Der Status vorne lässt den Editor z. B. eine getrennte Verbindung (401) erkennen.
 async fn failure(r: reqwest::Response) -> String {
     let status = r.status();
     let text = r.text().await.unwrap_or_default();
-    serde_json::from_str::<serde_json::Value>(&text)
+    let msg = serde_json::from_str::<serde_json::Value>(&text)
         .ok()
         .and_then(|v| v.get("fehler").and_then(|f| f.as_str()).map(str::to_string))
-        .unwrap_or_else(|| format!("Bauportal antwortet mit {status}"))
+        .unwrap_or_else(|| format!("Bauportal antwortet mit {status}"));
+    format!("{}|{msg}", status.as_u16())
 }
 
 pub async fn bytes(url: &str) -> Result<Vec<u8>, String> {
@@ -45,7 +47,8 @@ pub async fn bytes(url: &str) -> Result<Vec<u8>, String> {
     Ok(r.bytes().await.map_err(|e| e.to_string())?.to_vec())
 }
 
-pub async fn json(method: &str, url: &str, body: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+/// token: Schlüssel eines verbundenen Editors (Kopf „Authorization: Bearer …“)
+pub async fn json(method: &str, url: &str, body: Option<serde_json::Value>, token: Option<&str>) -> Result<serde_json::Value, String> {
     let m = match method {
         "GET" => reqwest::Method::GET,
         "POST" => reqwest::Method::POST,
@@ -53,6 +56,9 @@ pub async fn json(method: &str, url: &str, body: Option<serde_json::Value>) -> R
         _ => return Err("Methode nicht erlaubt".into()),
     };
     let mut req = client().request(m, checked(url)?);
+    if let Some(t) = token {
+        req = req.bearer_auth(t);
+    }
     if let Some(b) = body {
         req = req.json(&b);
     }

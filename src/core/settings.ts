@@ -22,6 +22,12 @@ export interface Settings {
   stamps: CustomStamp[];
   /** Datum unter Stempeln automatisch eintragen */
   stampDate: boolean;
+  /** Bauportal: Adresse, Schlüssel dieses Editors (nach „Verbinden“) und als wer verbunden */
+  portalUrl: string;
+  portalToken: string;
+  portalWer: string;
+  /** zuletzt gewähltes Projekt im Bauportal */
+  portalProjekt: string;
 }
 
 const KEY = "pdfeditor.settings";
@@ -34,6 +40,10 @@ const defaults: Settings = {
   autosave: 2,
   stamps: [],
   stampDate: true,
+  portalUrl: "https://bauportal.knauff.info",
+  portalToken: "",
+  portalWer: "",
+  portalProjekt: "",
 };
 
 let current: Settings = load();

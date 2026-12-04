@@ -67,7 +67,8 @@ export class Session {
     let k = this.localKeys.get(s);
     if (k === undefined) {
       const p = this.portal!;
-      const annots = Object.fromEntries(Object.entries(s.annots).map(([id, l]) => [id, l.filter((a) => !p.transferred(a))]));
+      // leere Listen wie fehlende behandeln (eine Seite ohne Striche hat vorher oft gar keinen Eintrag)
+      const annots = Object.fromEntries(Object.entries(s.annots).map(([id, l]) => [id, l.filter((a) => !p.transferred(a))]).filter(([, l]) => l.length));
       k = JSON.stringify({ ...s, annots });
       this.localKeys.set(s, k);
     }

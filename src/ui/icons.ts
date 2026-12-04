@@ -73,7 +73,7 @@ import cloud from "tabler-svg/cloud.svg?raw";
 import marker from "tabler-svg/brush.svg?raw";
 import link from "tabler-svg/plug-connected.svg?raw";
 
-const ICONS = { cloud, marker, link, cross: close, edit, arrowLeft, info, folderOpen, settings, help, about, lock, refresh, fileText, copy, clipboard, bookmark, messages, layers, paperclip, underline, strike, eye, eyeOff, chevronRight, open, save, saveAs, print, undo, redo, select, hand, zoomIn, zoomOut, fitWidth, fitPage, search, textEdit, text, note, highlight, ink, line, arrow, rect, ellipse, stamp, signature, image, scale, measure, area, compare, rotateLeft, rotateRight, trash, blank, insert, extract, split, ocr, forms, reset, close, up, down, check, upload, download, calibrate, files };
+const ICONS = { cloud, portal: cloud, marker, link, cross: close, edit, arrowLeft, info, folderOpen, settings, help, about, lock, refresh, fileText, copy, clipboard, bookmark, messages, layers, paperclip, underline, strike, eye, eyeOff, chevronRight, open, save, saveAs, print, undo, redo, select, hand, zoomIn, zoomOut, fitWidth, fitPage, search, textEdit, text, note, highlight, ink, line, arrow, rect, ellipse, stamp, signature, image, scale, measure, area, compare, rotateLeft, rotateRight, trash, blank, insert, extract, split, ocr, forms, reset, close, up, down, check, upload, download, calibrate, files };
 export type IconName = keyof typeof ICONS;
 
 // Farben je Funktionsgruppe (wie Office): Datei blau, Bearbeiten bunt, Plan petrol, Löschen rot …
@@ -86,7 +86,7 @@ const COLORS: Partial<Record<IconName, string>> = {
   scale: TEAL, measure: TEAL, area: TEAL, calibrate: TEAL, compare: TEAL,
   rotateLeft: BLUE, rotateRight: BLUE, trash: RED, blank: BLUE, insert: GREEN, extract: ORANGE, split: ORANGE,
   ocr: PURPLE, forms: PURPLE, reset: RED, settings: SLATE, help: BLUE, about: BLUE, lock: AMBER, refresh: GREEN,
-  cloud: RED, marker: AMBER, check: GREEN, cross: RED, link: TEAL,
+  cloud: RED, portal: TEAL, marker: AMBER, check: GREEN, cross: RED, link: TEAL,
   copy: BLUE, clipboard: AMBER, bookmark: ORANGE, messages: AMBER, layers: TEAL, paperclip: SLATE, edit: PURPLE,
 };
 

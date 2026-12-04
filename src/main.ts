@@ -13,6 +13,7 @@ import { showMenu } from "./ui/menu";
 import { Sidebar } from "./view/sidebar";
 import { checkForUpdates as checkUpdates } from "./features/updates";
 import { PortalSync, isPortalLink, loadPlan } from "./features/bauportal";
+import { PortalPanel } from "./features/portalPanel";
 import { askRestore, backup, discardBackup, findBackups, loadBackup } from "./features/recovery";
 import { tempDir } from "@tauri-apps/api/path";
 import { openPath } from "@tauri-apps/plugin-opener";
@@ -46,6 +47,7 @@ document.body.append(app);
 const sidebar = new Sidebar({
   session: () => session,
   resized: () => docs.forEach((d) => d.thumbs?.resized()),
+  portal: () => new PortalPanel((link) => openPortal(link)).el,
   goToPage: (i) => viewer.goTo(i),
   showAnnot: (pageId, a) => {
     const i = session.state.pages.findIndex((p) => p.id === pageId);
@@ -190,7 +192,7 @@ function renderTabs() {
     if (!d.session.isOpen && docs.length === 1) continue;
     const name = d.session.isOpen ? d.session.name : "Neu";
     const close = el("button", { class: "doc-tab-close", title: "Schließen (Strg+W)" }, icon("close", 14));
-    const t = el("div", { class: "doc-tab" + (d === cur ? " active" : ""), role: "tab", title: d.portal ? d.portal.status.text : d.session.path ?? name }, el("span", { class: "dirty" }, d.session.dirty ? "•" : ""), d.portal ? icon("cloud", 14) : "", el("span", { class: "doc-tab-name" }, name), close);
+    const t = el("div", { class: "doc-tab" + (d === cur ? " active" : ""), role: "tab", title: d.portal ? d.portal.status.text : d.session.path ?? name }, el("span", { class: "dirty" }, d.session.dirty ? "•" : ""), d.portal ? icon("portal", 14) : "", el("span", { class: "doc-tab-name" }, name), close);
     if (d.portal && !d.portal.status.ok) t.classList.add("offline");
     t.addEventListener("click", () => activate(d));
     // Seiten auf ein Register ziehen: kurz darüber halten wechselt hin (Ablegen an einer Stelle der Seitenleiste), Loslassen hängt hinten an
@@ -543,7 +545,7 @@ function updateStatus() {
     sizeInfo.textContent = "";
     scaleInfo.textContent = "";
   }
-  portalInfo.replaceChildren(...(cur.portal ? [icon("cloud", 14), cur.portal.status.text] : []));
+  portalInfo.replaceChildren(...(cur.portal ? [icon("portal", 14), cur.portal.status.text] : []));
   portalInfo.classList.toggle("offline", !!cur.portal && !cur.portal.status.ok);
   zoomLabel.textContent = `${Math.round((viewer.scale / PX_PER_PT_100) * 100)} %`;
   zoomSlider.value = String(Math.round(scaleToSlider(viewer.scale)));
