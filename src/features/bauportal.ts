@@ -8,6 +8,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Session } from "../core/session";
 import type { Annot, DocState, PageRef } from "../core/types";
 import { isLocked } from "../core/geometry";
+import { bildPng } from "./bildpng";
 import { anchorOf, annotOf, pageOfAnchor, strokeFrame, strokeKey, strokeOf, syncable, type RemoteStroke } from "../core/portal";
 
 export interface Plan {
@@ -179,7 +180,7 @@ export class PortalSync {
       if (!vp) continue;
       for (const a of st.annots[ref.id] ?? []) {
         if (isLocked(a) || !syncable(a)) continue;
-        const stroke = strokeOf(a, vp);
+        const stroke = strokeOf(a, vp, await bildPng(a));
         if (!stroke) continue;
         const anker = anchorOf(ref.index);
         const key = anker + strokeKey(stroke);
@@ -241,7 +242,7 @@ export class PortalSync {
       if (!annot) continue;
       add.push({ pageId: ref.id, annot });
       if (r.eigen) {
-        const s = strokeOf(annot, vp);
+        const s = strokeOf(annot, vp, annot.type === "image" ? annot.dataUrl.split(",")[1] : null);
         if (s) this.present.set(r.id, anchorOf(ref.index) + strokeKey(s));
       }
     }

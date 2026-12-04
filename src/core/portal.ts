@@ -13,6 +13,8 @@ export interface Stroke {
   farbe: string;
   punkte: [number, number][];
   text?: string;
+  /** form „bild“ (Foto, Stempel, Unterschrift): das PNG als Base64 */
+  png?: string;
 }
 /** So liefert das Bauportal einen Strich */
 export interface RemoteStroke {
@@ -53,12 +55,15 @@ const center = (r: Rect): Pt => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
 
 /** Welche Anmerkungen ins Bauportal gehen (die Skizzen-Formen) */
 export function syncable(a: Annot): boolean {
-  return ["ink", "line", "arrow", "rect", "ellipse", "cloud", "check", "cross", "text"].includes(a.type);
+  return ["ink", "line", "arrow", "rect", "ellipse", "cloud", "check", "cross", "text", "image", "stamp"].includes(a.type);
 }
 
-/** Anmerkung → Strich (null: diese Art geht nicht ins Bauportal) */
-export function strokeOf(a: Annot, vp: PageViewport): Stroke | null {
+/** Anmerkung → Strich (null: diese Art geht nicht ins Bauportal); png: das Bild bei Foto, Stempel, Unterschrift (bildPng) */
+export function strokeOf(a: Annot, vp: PageViewport, png?: string | null): Stroke | null {
   switch (a.type) {
+    case "image":
+    case "stamp":
+      return png ? { form: "bild", farbe: "#111111", punkte: corners(vp, a.rect), png } : null;
     case "ink":
       return { form: a.marker ? "marker" : "stift", farbe: a.color, punkte: a.points.map((p) => pt(vp, p)) };
     case "line":
@@ -84,7 +89,13 @@ export function strokeOf(a: Annot, vp: PageViewport): Stroke | null {
 }
 
 /** Gleicher Inhalt? (zum Erkennen eigener Änderungen) */
-export const strokeKey = (s: Stroke) => JSON.stringify(s);
+/** Vergleichsschlüssel eines Strichs – das Bild nur als Prüfsumme (sonst trüge jeder Schlüssel das ganze PNG) */
+export const strokeKey = (s: Stroke) => JSON.stringify(s.png ? { ...s, png: pruefsumme(s.png) } : s);
+function pruefsumme(t: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 0x01000193);
+  return `${t.length}:${(h >>> 0).toString(36)}`;
+}
 
 function readPoints(v: unknown): [number, number][] {
   let p: unknown = v;

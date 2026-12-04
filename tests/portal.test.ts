@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { annotOf, anchorOf, pageOfAnchor, strokeFrame, strokeOf, type Form, type RemoteStroke } from "../src/core/portal";
+import { annotOf, anchorOf, pageOfAnchor, strokeFrame, strokeKey, strokeOf, type Form, type RemoteStroke } from "../src/core/portal";
 import type { BBox } from "../src/core/viewport";
 
 // Rechenweg des Bauportals (kern/skizze.ts, aufSeite) – als Gegenprobe: Tausendstel der Ansicht → PDF-Punkt
@@ -67,6 +67,19 @@ describe("Bauportal-Striche", () => {
     const vp = strokeFrame(bbox, 0);
     expect(annotOf(remote("stift", []), vp)).toBeNull();
     expect(strokeOf({ id: "m", type: "measure", a: { x: 0, y: 0 }, b: { x: 1, y: 1 }, color: "#000" }, vp)).toBeNull();
+  });
+
+  it("Fotos, Stempel und Unterschriften gehen als Bild hin und kommen gleich wieder (04.12.2026)", () => {
+    const vp = strokeFrame(bbox, 0);
+    const bild = { id: "b", type: "image" as const, rect: { x: 100, y: 100, w: 80, h: 40 }, dataUrl: "data:image/png;base64,QUJD", angle: 0 };
+    expect(strokeOf(bild, vp)).toBeNull();   // ohne PNG nichts
+    const s = strokeOf(bild, vp, "QUJD")!;
+    expect(s.form).toBe("bild");
+    expect(s.punkte).toHaveLength(2);
+    const zurueck = annotOf({ ...remote("bild", s.punkte), werte: { ...remote("bild", s.punkte).werte, bild: "7" } }, vp, bild.dataUrl)!;
+    expect(zurueck.type).toBe("image");
+    expect(strokeKey(strokeOf(zurueck, vp, "QUJD")!)).toBe(strokeKey(s));   // eigenes Bild aus dem Bauportal: nicht noch einmal senden
+    expect(strokeKey(s)).not.toContain("QUJD");
   });
 
   it("Seitenanker", () => {
