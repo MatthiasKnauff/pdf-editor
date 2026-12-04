@@ -13,13 +13,13 @@ import { showMenu } from "./ui/menu";
 import { Sidebar } from "./view/sidebar";
 import { checkForUpdates as checkUpdates } from "./features/updates";
 import { PortalSync, einladen, isPortalLink, loadPlan } from "./features/bauportal";
-import { PortalPanel, planLink, planPdf, projekte, teilen, type Projekt } from "./features/portalPanel";
+import { PortalPanel, planPdf, projekte, teilen, type Projekt } from "./features/portalPanel";
 import { waehleQuellen } from "./features/quelle";
 import { askRestore, backup, discardBackup, findBackups, loadBackup } from "./features/recovery";
 import { tempDir } from "@tauri-apps/api/path";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { SCALE_PRESETS, annotBounds, moveAnnot, normRect, scaleFromRatio, uid } from "./core/geometry";
-import { baseName, joinPath, pickFolder, pickSavePath, pickSavePathAny, readFile, startupFiles, writeFile } from "./core/io";
+import { baseName, joinPath, pickFolder, pickPdfs, pickSavePath, pickSavePathAny, readFile, startupFiles, writeFile } from "./core/io";
 import { Viewer } from "./view/viewer";
 import { COMMENT_TOOLS, Tools, TOOL_HINTS, colorKeyOf, isTyping, type ToolId } from "./view/tools";
 import { PAGES_TYPE, Thumbnails } from "./view/thumbnails";
@@ -706,15 +706,12 @@ async function loadBytes(bytes: Uint8Array, name: string, path: string | null) {
 const otherTabs = () => docs.filter((d) => d !== cur && d.session.isOpen).map((d) => ({ name: d.session.name, session: d.session }));
 
 /** PDFs öffnen – jede Datei in einem eigenen Register; verbunden mit dem Bauportal auch Pläne von dort */
+/** Öffnen (Knopf, Ordnersymbol an den Registern, Strg+O): gleich der Dateiauswahl von Windows (Wunsch 04.12.2026) –
+ *  Pläne aus dem Bauportal öffnet man im Bereich „Bauportal“ links. */
 async function openFile(path?: string) {
   if (path) return openPaths([path]);
-  for (const q of (await waehleQuellen({ titel: "PDF öffnen", knopf: "Öffnen", mehrere: true })) ?? []) {
-    if ("datei" in q) await openPaths([q.datei]);
-    else if ("pfad" in q) {
-      const link = await planLink(settings().portalProjekt, q.pfad).catch((e) => void alertBox("Öffnen fehlgeschlagen", e instanceof Error ? e.message : String(e)));
-      if (link) await openPortal(link);
-    }
-  }
+  const paths = await pickPdfs("PDF öffnen");
+  if (paths.length) await openPaths(paths);
 }
 
 async function openPaths(paths: string[]) {
