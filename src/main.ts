@@ -413,6 +413,9 @@ const tabs: RibbonTab[] = [
       { label: "Suchen", items: [
         { id: "search", label: "Suchen", icon: "search", big: true, title: "Im Text suchen (Strg+F)", run: () => search.show() },
       ] },
+      { label: "Bauportal", items: [
+        { id: "invite", label: "Gemeinsam skizzieren", icon: "portal", big: true, title: "Kolleg:innen einladen – sie bekommen dieselbe Datei angezeigt und skizzieren mit (eigene Dateien werden dafür im Bauportal geteilt)", run: () => void einladenAktuell() },
+      ] },
       { label: "Texterkennung", items: [
         { id: "ocr", label: "Text erkennen", icon: "ocr", big: true, title: "Gescannte Seiten lesen und durchsuchbar machen (OCR)", run: () => void runOcr(session, viewer.currentIndex, ocrHooks()) },
         { id: "ocrView", label: "Erkannter Text", icon: "eye", title: "Plan blass, erkannter Text darüber – unsichere Wörter orange, sehr unsichere rot; Klick auf ein Wort berichtigt es", run: () => setOcrSicht(!tools.ocrSicht) },
@@ -444,7 +447,7 @@ const tabs: RibbonTab[] = [
         { id: "cross", label: "Kreuz", icon: "cross", run: T("cross") },
       ] },
       { label: "Bauportal", items: [
-        { id: "invite", label: "Einladen", icon: "portal", big: true, title: "Kolleg:innen zum Mitskizzieren einladen – sie bekommen dieselbe Datei angezeigt (eigene Dateien werden dafür im Projekt geteilt)", run: () => void einladenAktuell() },
+        { id: "invite", label: "Gemeinsam skizzieren", icon: "portal", big: true, title: "Kolleg:innen zum Mitskizzieren einladen – sie bekommen dieselbe Datei angezeigt (eigene Dateien werden dafür im Projekt geteilt)", run: () => void einladenAktuell() },
       ] },
       { label: "Einfügen", items: [
         { id: "stamp", label: "Stempel", icon: "stamp", big: true, run: T("stamp") },

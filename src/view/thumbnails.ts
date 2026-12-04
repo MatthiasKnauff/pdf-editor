@@ -54,7 +54,8 @@ export class Thumbnails {
     for (const id of [...this.selected]) if (!alive.has(id)) this.selected.delete(id);
     const old = this.items;
     this.items = new Map();
-    const frag = document.createDocumentFragment();
+    this.dropMarker.remove();
+    // an Ort und Stelle angleichen statt alles neu einzusetzen: die Liste steht nie leer, die Rollposition bleibt
     pages.forEach((ref, i) => {
       let item = old.get(ref.id);
       const ver = ref.src >= 0 ? this.session.sources[ref.src].version : 0;
@@ -63,9 +64,9 @@ export class Thumbnails {
       (item.querySelector(".num") as HTMLElement).textContent = String(i + 1);
       item.classList.toggle("selected", this.selected.has(ref.id));
       this.items.set(ref.id, item);
-      frag.append(item);
+      if (this.el.children[i] !== item) this.el.insertBefore(item, this.el.children[i] ?? null);
     });
-    this.el.replaceChildren(frag);
+    while (this.el.children.length > pages.length) this.el.lastElementChild!.remove();
     this.markCurrent(this.viewer.currentIndex);
   }
 
@@ -93,14 +94,14 @@ export class Thumbnails {
       e.preventDefault();
       if (!this.selected.has(id)) {
         this.selected = new Set([id]);
-        this.rebuild();
+        this.markSelected();
       }
       this.hooks.contextMenu(this.selection(), e.clientX, e.clientY);
     });
     item.addEventListener("dragstart", (e) => {
       if (!this.selected.has(id)) {
         this.selected = new Set([id]);
-        this.rebuild();
+        this.markSelected();
       }
       e.dataTransfer!.setData(PAGES_TYPE, JSON.stringify(this.selection()));
       e.dataTransfer!.effectAllowed = "copyMove"; // verschieben hier, kopieren in ein anderes Register
@@ -129,7 +130,13 @@ export class Thumbnails {
       this.anchor = id;
       this.viewer.goTo(pages.findIndex((p) => p.id === id));
     }
-    this.rebuild();
+    this.markSelected();
+  }
+
+  /** Auswahl nur an den vorhandenen Bildern zeigen – kein Neuaufbau der Liste: der baute alle Bilder neu ein, die Leiste
+   *  stand kurz leer und sprang nach oben (04.12.2026, Strg+Klick weiter unten) */
+  private markSelected() {
+    for (const [k, item] of this.items) item.classList.toggle("selected", this.selected.has(k));
   }
 
   markCurrent(index: number) {
