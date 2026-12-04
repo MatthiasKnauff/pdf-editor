@@ -13,16 +13,17 @@ import { settings } from "../core/settings";
 
 export type ToolId =
   | "select" | "hand" | "textedit" | "text" | "note" | "highlight" | "ink" | "line" | "arrow"
-  | "rect" | "ellipse" | "cloud" | "check" | "cross" | "marker" | "stamp" | "signature" | "image" | "measure" | "area" | "calibrate" | "ocrarea";
+  | "rect" | "ellipse" | "cloud" | "check" | "cross" | "marker" | "stamp" | "signature" | "image" | "measure" | "area" | "calibrate" | "ocrarea" | "radierer";
 
 export const TOOL_HINTS: Record<ToolId, string> = {
-  select: "Klicken: Anmerkung wählen · Ziehen: verschieben · Entf: löschen · Doppelklick: Text bearbeiten",
+  select: "Klicken: Anmerkung wählen · Ziehen: verschieben · Rahmen auf freier Fläche oder Strg+Klick: mehrere wählen · Entf: löschen · Doppelklick: Text bearbeiten",
   hand: "Ziehen: Ansicht verschieben (auch mit Leertaste oder mittlerer Maustaste)",
   textedit: "Auf vorhandenen Text klicken und ändern · Enter: neue Zeile · Strg+Enter oder Klick daneben übernimmt · Esc bricht ab",
   text: "Klicken und schreiben · Strg+Enter oder Klick daneben übernimmt",
   note: "Klicken: Kommentar setzen",
   highlight: "Rechteck über den Text ziehen",
   ink: "Freihand zeichnen",
+  radierer: "Über Anmerkungen ziehen oder klicken: sie werden gelöscht (Rückgängig mit Strg+Z) · Esc beendet",
   line: "Linie ziehen (Umschalt: waagerecht/senkrecht)",
   arrow: "Pfeil ziehen (Umschalt: waagerecht/senkrecht)",
   rect: "Rechteck ziehen",
@@ -41,7 +42,7 @@ export const TOOL_HINTS: Record<ToolId, string> = {
 };
 
 /** Werkzeuge zum Bearbeiten (öffnen das Register „Bearbeiten“) */
-export const COMMENT_TOOLS: ToolId[] = ["textedit", "text", "note", "highlight", "ink", "marker", "line", "arrow", "rect", "ellipse", "cloud", "check", "cross", "stamp", "signature", "image"];
+export const COMMENT_TOOLS: ToolId[] = ["textedit", "text", "note", "highlight", "ink", "marker", "line", "arrow", "rect", "ellipse", "cloud", "check", "cross", "stamp", "signature", "image", "radierer"];
 
 export interface Props {
   color: string;
@@ -64,7 +65,11 @@ type Drag =
   | { kind: "pan"; x: number; y: number; sl: number; st: number }
   | { kind: "move"; pv: PageView; start: Pt; orig: Annot; moved: boolean }
   | { kind: "resize"; pv: PageView; fixed: Pt; orig: Annot & { rect: Rect } }
-  | { kind: "draw"; pv: PageView; start: Pt; tool: ToolId; points: Pt[] };
+  | { kind: "draw"; pv: PageView; start: Pt; tool: ToolId; points: Pt[] }
+  // Auswahlrahmen auf freier Fläche (Wunsch 04.12.2026): alle Anmerkungen darin wählen – Entf löscht sie gemeinsam
+  | { kind: "rahmen"; pv: PageView; start: Pt; end: Pt }
+  // Radiergummi: was der Zeiger berührt, verschwindet – gelöscht wird beim Loslassen in einem Schritt
+  | { kind: "radier"; pv: PageView };
 
 const PROPS_KEY = "pdfeditor.props";
 
@@ -82,6 +87,11 @@ export class Tools {
     stamp: { text: "GEPRÜFT", sub: "", color: "#2b8a3e" },
   };
   selection: { pageId: string; id: string } | null = null;
+  /** mehrere gewählte Anmerkungen einer Seite (Auswahlrahmen, Strg+Klick) */
+  mehr: { pageId: string; ids: string[] } | null = null;
+  /** Auswahlrahmen beim Ziehen (PDF-Raum) und was der Radiergummi gerade berührt hat */
+  rahmen: { pageId: string; rect: Rect } | null = null;
+  radiert: { pageId: string; ids: Set<string> } | null = null;
   draft: { pageId: string; annot: Annot } | null = null;
   /** Bild für Unterschrift/Bild-Werkzeug */
   pending: { dataUrl: string; w: number; h: number } | null = null;
@@ -136,7 +146,10 @@ export class Tools {
     this.areaPts = null;
     this.twoClick = null;
     this.draft = null;
-    if (t !== "select") this.selection = null;
+    if (t !== "select") {
+      this.selection = null;
+      this.mehr = null;
+    }
     this.viewer.scroller.dataset.tool = t;
     this.viewer.scroller.classList.toggle("panning", t === "hand");
     this.viewer.refreshText();
@@ -155,17 +168,50 @@ export class Tools {
   }
 
   select(pageId: string | null, id?: string) {
-    const prev = this.selection?.pageId;
+    const prev = this.selection?.pageId ?? this.mehr?.pageId;
     this.selection = pageId && id ? { pageId, id } : null;
+    this.mehr = null;
     if (prev) this.viewer.redrawAnnots(prev);
     if (pageId) this.viewer.redrawAnnots(pageId);
     this.changed();
   }
 
   deleteSelected() {
+    if (this.mehr) {
+      const { pageId, ids } = this.mehr;
+      this.mehr = null;
+      this.session.setAnnots(pageId, this.session.annotsOf(pageId).filter((a) => !ids.includes(a.id)));   // ein Schritt für Rückgängig
+      this.changed();
+      return;
+    }
     if (!this.selection) return;
     this.session.removeAnnot(this.selection.pageId, this.selection.id);
     this.selection = null;
+  }
+
+  /** Radiergummi: was am Punkt liegt, verschwindet (gelöscht wird beim Loslassen) */
+  private radieren(pv: PageView, p: Pt) {
+    if (!this.radiert) return;
+    const tol = 6 / this.viewer.scale;
+    let neu = false;
+    for (const a of this.waehlbar(pv.ref.id)) if (!this.radiert.ids.has(a.id) && hitTest(a, p, tol)) { this.radiert.ids.add(a.id); neu = true; }
+    if (neu) this.viewer.redrawAnnots(pv.ref.id);
+  }
+
+  /** mehrere wählen – eine allein wird die gewöhnliche Auswahl (mit Griffen) */
+  private waehleMehr(pageId: string, ids: string[]) {
+    if (ids.length === 1) return this.select(pageId, ids[0]);
+    const prev = this.selection?.pageId ?? this.mehr?.pageId;
+    this.selection = null;
+    this.mehr = ids.length ? { pageId, ids } : null;
+    if (prev && prev !== pageId) this.viewer.redrawAnnots(prev);
+    this.viewer.redrawAnnots(pageId);
+    this.changed();
+  }
+
+  /** Anmerkungen, die man wählen oder löschen darf (keine fremden aus dem Bauportal, keine Texterkennung) */
+  private waehlbar(pageId: string) {
+    return this.session.annotsOf(pageId).filter((a) => !isLocked(a) && a.type !== "ocr");
   }
 
   /** Farbe/Stärke/Schrift auf die gewählte Anmerkung übertragen */
@@ -221,6 +267,23 @@ export class Tools {
           return;
         }
         const hit = [...this.session.annotsOf(pv.ref.id)].reverse().find((a) => !isLocked(a) && hitTest(a, pdf, tol));
+        if (hit && (e.ctrlKey || e.metaKey)) {   // Strg+Klick: dazu bzw. wieder heraus
+          e.preventDefault();
+          const vorher = this.mehr?.pageId === pv.ref.id ? this.mehr.ids : this.selection?.pageId === pv.ref.id ? [this.selection.id] : [];
+          this.waehleMehr(pv.ref.id, vorher.includes(hit.id) ? vorher.filter((x) => x !== hit.id) : [...vorher, hit.id]);
+          return;
+        }
+        if (hit && this.mehr?.pageId === pv.ref.id && this.mehr.ids.includes(hit.id)) {   // eine der gewählten: bleibt die Auswahl
+          e.preventDefault();
+          return;
+        }
+        if (!hit && !(e.target as HTMLElement).closest?.(".textLayer span")) {   // freie Fläche (kein Text darunter): Auswahlrahmen
+          e.preventDefault();
+          if (this.selection || this.mehr) this.select(null);
+          this.drag = { kind: "rahmen", pv, start: pdf, end: pdf };
+          this.viewer.content.setPointerCapture(e.pointerId);
+          return;
+        }
         if (hit) {
           e.preventDefault();
           this.select(pv.ref.id, hit.id);
@@ -230,6 +293,14 @@ export class Tools {
           this.select(null);
         }
         return; // sonst normale Textauswahl
+      }
+      case "radierer": {
+        e.preventDefault();
+        this.radiert = { pageId: pv.ref.id, ids: new Set() };
+        this.drag = { kind: "radier", pv };
+        this.radieren(pv, pdf);
+        this.viewer.content.setPointerCapture(e.pointerId);
+        return;
       }
       case "textedit": {
         e.preventDefault();
@@ -317,6 +388,16 @@ export class Tools {
     }
     const r = d.pv.el.getBoundingClientRect();
     let p = d.pv.vp.toPdf({ x: e.clientX - r.left, y: e.clientY - r.top });
+    if (d.kind === "rahmen") {
+      d.end = p;
+      this.rahmen = { pageId: d.pv.ref.id, rect: normRect(d.start, p) };
+      this.viewer.redrawAnnots(d.pv.ref.id);
+      return;
+    }
+    if (d.kind === "radier") {
+      this.radieren(d.pv, p);
+      return;
+    }
     if (d.kind === "move") {
       const dx = p.x - d.start.x;
       const dy = p.y - d.start.y;
@@ -351,6 +432,21 @@ export class Tools {
       /* schon frei */
     }
     if (d.kind === "pan") return;
+    if (d.kind === "rahmen") {
+      this.rahmen = null;
+      const R = normRect(d.start, d.end);
+      if (dist(d.start, d.end) * this.viewer.scale < 4) return void this.viewer.redrawAnnots(d.pv.ref.id);
+      const ids = this.waehlbar(d.pv.ref.id).filter((a) => { const b = annotBounds(a); return b && b.x < R.x + R.w && b.x + b.w > R.x && b.y < R.y + R.h && b.y + b.h > R.y; }).map((a) => a.id);
+      this.waehleMehr(d.pv.ref.id, ids);
+      return;
+    }
+    if (d.kind === "radier") {
+      const ids = this.radiert?.ids ?? new Set<string>();
+      this.radiert = null;
+      if (ids.size) this.session.setAnnots(d.pv.ref.id, this.session.annotsOf(d.pv.ref.id).filter((a) => !ids.has(a.id)));   // ein Schritt
+      else this.viewer.redrawAnnots(d.pv.ref.id);
+      return;
+    }
     const draft = this.draft?.annot;
     this.draft = null;
     if (d.kind === "move") {
@@ -462,12 +558,12 @@ export class Tools {
         return true;
       }
     }
-    if ((e.key === "Delete" || e.key === "Backspace") && this.selection) {
+    if ((e.key === "Delete" || e.key === "Backspace") && (this.selection || this.mehr)) {
       this.deleteSelected();
       return true;
     }
     if (e.key === "Escape") {
-      if (this.selection) this.select(null);
+      if (this.selection || this.mehr) this.select(null);
       else if (this.tool !== "select") this.setTool("select");
       return true;
     }

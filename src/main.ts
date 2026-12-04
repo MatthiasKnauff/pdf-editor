@@ -105,6 +105,9 @@ function createDoc(): Doc {
       hits: doc.search?.hitsOf(pageId) ?? [],
       current: doc.search?.current()?.pageId === pageId ? doc.search.current()!.rect : null,
       ocr: doc.tools?.ocrSicht ? ocrStufe : null,
+      mehr: doc.tools?.mehr?.pageId === pageId ? doc.tools.mehr.ids : [],
+      weg: doc.tools?.radiert?.pageId === pageId ? doc.tools.radiert.ids : null,
+      rahmen: doc.tools?.rahmen?.pageId === pageId ? doc.tools.rahmen.rect : null,
     }),
     wantsText: () => doc.tools?.wantsText() ?? true,
     onPageChange: (i) => {
@@ -450,6 +453,7 @@ const tabs: RibbonTab[] = [
         { id: "cloud", label: "Wolke", icon: "cloud", title: "Änderungswolke", run: T("cloud") },
         { id: "check", label: "Haken", icon: "check", run: T("check") },
         { id: "cross", label: "Kreuz", icon: "cross", run: T("cross") },
+        { id: "radierer", label: "Radiergummi", icon: "reset", title: "Anmerkungen wegradieren – darüberziehen oder anklicken", run: T("radierer") },
       ] },
       { label: "Bauportal", items: [
         { id: "invite", label: "Gemeinsam skizzieren", icon: "portal", big: true, title: "Kolleg:innen zum Mitskizzieren einladen – sie bekommen dieselbe Datei angezeigt (eigene Dateien werden dafür im Projekt geteilt)", run: () => void einladenAktuell() },
@@ -1364,6 +1368,11 @@ function onPageContextMenu(e: MouseEvent) {
   }
   // 2. Anmerkung
   const a = ro ? null : tools.annotAt(pv, pdf);
+  if (a && tools.mehr?.pageId === pv.ref.id && tools.mehr.ids.includes(a.id)) {   // mehrere gewählt: gemeinsam löschen
+    const n = tools.mehr.ids.length;
+    showMenu([{ label: `${n} Anmerkungen löschen`, icon: "trash", hint: "Entf", danger: true, run: () => tools.deleteSelected() }], e.clientX, e.clientY);
+    return;
+  }
   if (a) {
     if (tools.tool !== "select") tools.setTool("select");
     tools.select(pv.ref.id, a.id);

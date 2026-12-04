@@ -212,13 +212,13 @@ export function annotElement(a: Annot, vp: PageViewport, scale?: PageScale): SVG
 }
 
 /** Auswahlrahmen mit Griff zum Vergrößern */
-export function selectionElement(a: Annot, vp: PageViewport): SVGElement | null {
+export function selectionElement(a: Annot, vp: PageViewport, griff = true): SVGElement | null {
   const b = annotBounds(a);
   if (!b) return null;
   const r = vp.rectToView(b);
   const g = s("g", { class: "selection" });
   g.append(s("rect", { x: r.x - 3, y: r.y - 3, width: r.w + 6, height: r.h + 6, fill: "none", stroke: "#2b6fd6", "stroke-width": 1, "stroke-dasharray": "4 3" }));
-  if (hasRect(a)) {
+  if (griff && hasRect(a)) {
     g.append(s("rect", { class: "handle", x: r.x + r.w - 2, y: r.y + r.h - 2, width: 9, height: 9, fill: "#fff", stroke: "#2b6fd6", "stroke-width": 1.5 }));
   }
   return g;
@@ -244,7 +244,7 @@ function ocrLayer(words: OcrWord[], vp: PageViewport, stufe: (w: OcrWord) => "ro
   return g;
 }
 
-export function renderAnnotLayer(svg: SVGSVGElement, list: Annot[], vp: PageViewport, opts: { scale?: PageScale; selected?: string | null; draft?: Annot | null; hidden?: string | null; hits?: Rect[]; current?: Rect | null; ocr?: ((w: OcrWord) => "rot" | "orange" | null) | null }) {
+export function renderAnnotLayer(svg: SVGSVGElement, list: Annot[], vp: PageViewport, opts: { scale?: PageScale; selected?: string | null; draft?: Annot | null; hidden?: string | null; hits?: Rect[]; current?: Rect | null; ocr?: ((w: OcrWord) => "rot" | "orange" | null) | null; mehr?: string[]; weg?: Set<string> | null; rahmen?: Rect | null }) {
   svg.replaceChildren();
   svg.setAttribute("width", String(vp.width));
   svg.setAttribute("height", String(vp.height));
@@ -255,7 +255,7 @@ export function renderAnnotLayer(svg: SVGSVGElement, list: Annot[], vp: PageView
     svg.append(s("rect", { x: r.x - 1, y: r.y - 1, width: r.w + 2, height: r.h + 2, fill: cur ? "#ff9632" : "#ffd24d", "fill-opacity": cur ? 0.55 : 0.4, style: "mix-blend-mode:multiply" }));
   }
   for (const a of list) {
-    if (a.id === opts.hidden) continue;
+    if (a.id === opts.hidden || opts.weg?.has(a.id)) continue;
     const e = annotElement(a, vp, opts.scale);
     if (e) {
       e.dataset.id = a.id;
@@ -273,6 +273,15 @@ export function renderAnnotLayer(svg: SVGSVGElement, list: Annot[], vp: PageView
   if (sel) {
     const e = selectionElement(sel, vp);
     if (e) svg.append(e);
+  }
+  for (const id of opts.mehr ?? []) {   // mehrere gewählt: Rahmen ohne Griff
+    const a = list.find((x) => x.id === id);
+    const e = a && selectionElement(a, vp, false);
+    if (e) svg.append(e);
+  }
+  if (opts.rahmen) {
+    const r = vp.rectToView(opts.rahmen);
+    svg.append(s("rect", { class: "auswahlrahmen", x: r.x, y: r.y, width: r.w, height: r.h, fill: "#2b6fd6", "fill-opacity": 0.08, stroke: "#2b6fd6", "stroke-width": 1, "stroke-dasharray": "4 3" }));
   }
 }
 
