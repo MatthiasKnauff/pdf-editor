@@ -301,6 +301,7 @@ pub fn run() {
             let files = pdf_args(args);
             let _ = app.emit("open-files", files);
         }))
+        .plugin(tauri_plugin_window_state::Builder::new().build()) // Fenstergröße und -lage merken
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
