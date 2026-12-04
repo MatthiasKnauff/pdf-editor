@@ -337,7 +337,12 @@ impl Engine {
             unsafe { b.FPDFText_GetCharBox(tp, i, &mut l, &mut r, &mut bt, &mut t) };
             let (mut ox, mut oy) = (0f64, 0f64);
             unsafe { b.FPDFText_GetCharOrigin(tp, i, &mut ox, &mut oy) };
-            let size = unsafe { b.FPDFText_GetFontSize(tp, i) } as f32;
+            // Schriftgröße wie gezeichnet: Tf-Größe mal Skalierung der Textmatrix (CAD-Pläne schreiben oft „1 Tf“
+            // und skalieren über die Matrix – nur Tf ergab ein winziges Eingabefeld beim Ändern, 04.12.2026)
+            let tf = unsafe { b.FPDFText_GetFontSize(tp, i) } as f32;
+            let mut m = FS_MATRIX { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 };
+            let skala = if unsafe { b.FPDFText_GetMatrix(tp, i, &mut m) } != 0 { (m.c * m.c + m.d * m.d).sqrt() } else { 1.0 };
+            let size = if skala > 0.0 { tf * skala } else { tf };
             let angle_rad = unsafe { b.FPDFText_GetCharAngle(tp, i) };
             let angle = if angle_rad < 0.0 { 0.0 } else { angle_rad.to_degrees() };
             let is_space = ch.is_whitespace();

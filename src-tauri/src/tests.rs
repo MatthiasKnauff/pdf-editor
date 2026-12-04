@@ -185,3 +185,16 @@ fn ausgeschaltete_ebenen_werden_nicht_gezeichnet() {
     assert!(red[0] > 200 && red[1] < 50, "Ebene „Möblierung“ (an) sichtbar: {red:?}");
     assert!(blue_area[0] > 200 && blue_area[2] > 200 && blue_area[1] > 200, "Ebene „Bemassung“ (aus) unsichtbar: {blue_area:?}");
 }
+
+#[test]
+fn schriftgroesse_mit_textmatrix() {
+    // CAD-Pläne: „1 Tf“ und Größe über die Textmatrix – das Eingabefeld beim Ändern muss trotzdem 12 pt groß sein
+    let e = engine();
+    let bytes = fixture("cadschrift.pdf");
+    let info = e.run_blocking(move |en| en.open(bytes, None)).unwrap();
+    let doc = info.doc;
+    let runs = e.run_blocking(move |en| en.text(doc, 0)).unwrap();
+    let groesse = |t: &str| runs.iter().find(|r| r.text == t).map(|r| r.size).unwrap();
+    assert!((groesse("Normal") - 12.0).abs() < 0.1, "normal: {}", groesse("Normal"));
+    assert!((groesse("Futterlager") - 12.0).abs() < 0.1, "über die Matrix: {}", groesse("Futterlager"));
+}
