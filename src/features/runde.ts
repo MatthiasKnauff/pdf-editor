@@ -9,7 +9,7 @@ import { icon } from "../ui/icons";
 import { einladenAn, json, kollegen, type Plan } from "./bauportal";
 
 interface Person { id: string; name: string; stand: "dabei" | "eingeladen" | "war dabei"; ich: boolean; farbe: string; gast: boolean; besitzer: boolean; von?: string }
-interface FreierLink { id: string; ablauf: string; von: string }
+interface FreierLink { id: string; ablauf: string; von: string; link?: string }
 /** freie: fehlt, wo das Bauportal (noch) keine freien Links aus dem Editor anbietet */
 interface Runde { leute: Person[]; link: string; freie?: FreierLink[]; neu?: { id?: string; link: string; bis: string } }
 
@@ -213,7 +213,7 @@ export class RundePanel {
       teile.push(el("div", { class: "runde-knoepfe" }, partner, dauer));
       const m = gemerkt();
       for (const f of r.freie) {
-        const link = m[f.id]?.link;
+        const link = f.link ?? m[f.id]?.link;   // der Neuaufbau nennt den Link selbst, das alte Bauportal nur seinen Fingerabdruck
         const weg = el("button", { class: "link-btn", title: "Link zurückziehen – wer ihn hat, kommt nicht mehr hinein" }, "zurückziehen");
         weg.onclick = () => void this.laden({ weg: f.id });
         const text = link ? el("button", { class: "runde-link kopier", title: `${link}\nKlick: kopieren` }, kurz(link)) : el("span", { class: "runde-link still", title: "Im Bauportal erzeugt – den Link selbst kennt nur, wer ihn erzeugt hat" }, "Link im Bauportal erzeugt");
