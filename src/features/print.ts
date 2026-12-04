@@ -8,6 +8,7 @@ import { PDFDocument } from "pdf-lib";
 import { exportPdf, ExportError } from "../core/exporter";
 import { unprotectPdf } from "../core/engine";
 import { parseRange } from "../core/pages";
+import { normRect } from "../core/geometry";
 import { el, modal, progress, toast } from "../ui/dialog";
 
 interface Printer {
@@ -127,11 +128,24 @@ export async function printDocument(ctx: PrintContext) {
 
   // ---- Vorschau ----
   const canvas = el("canvas", { class: "print-preview" }) as HTMLCanvasElement;
+  const hinweis = el("div", { class: "muted print-hint" }, "Ausschnitt: ziehen verschiebt, Mausrad zoomt");
   const info = el("div", { class: "muted print-info" });
   const prevBtn = el("button", { class: "btn small", type: "button" }, "‹");
   const nextBtn = el("button", { class: "btn small", type: "button" }, "›");
   const navLabel = el("span", { class: "muted" });
   let previewPos = 0;
+  // „Sichtbarer Bereich“: der Ausschnitt lässt sich in der Vorschau verschieben (ziehen) und zoomen (Mausrad) – in Punkt der Ansicht
+  const vpCut = ctx.visible ? session.viewport(pages[ctx.visible.index], 1) : null;
+  let vcut: Rect | null = ctx.visible && vpCut ? vpCut.rectToView(ctx.visible.rect) : null;
+  let lay: { x: number; y: number; w: number; h: number; cut: Rect } | null = null;
+  let scharf: { key: string; c: HTMLCanvasElement } | null = null;
+  let scharfTimer = 0;
+  const cutPdf = (): Rect | null => (vcut && vpCut ? normRect(vpCut.toPdf({ x: vcut.x, y: vcut.y }), vpCut.toPdf({ x: vcut.x + vcut.w, y: vcut.y + vcut.h })) : null);
+  const klemmen = (r: Rect): Rect => {
+    if (!vpCut) return r;
+    const w = Math.min(r.w, vpCut.width), h = Math.min(r.h, vpCut.height);
+    return { x: Math.max(0, Math.min(vpCut.width - w, r.x)), y: Math.max(0, Math.min(vpCut.height - h, r.y)), w, h };
+  };
 
   let printerInfo: PrinterInfo | null = null;
   const loadPrinter = async () => {
@@ -185,7 +199,7 @@ export async function printDocument(ctx: PrintContext) {
     const ref = pages[list[previewPos]];
     const vp = session.viewport(ref, 1);
     // Ausschnitt in Punkt der Ansicht (bei „Sichtbarer Bereich“), sonst die ganze Seite
-    const cut = viewMode() && ctx.visible ? vp.rectToView(ctx.visible.rect) : { x: 0, y: 0, w: vp.width, h: vp.height };
+    const cut = viewMode() && vcut ? vcut : { x: 0, y: 0, w: vp.width, h: vp.height };
     const pw = (cut.w * 25.4) / 72;
     const ph = (cut.h * 25.4) / 72;
     const paper = paperMm();
@@ -198,9 +212,20 @@ export async function printDocument(ctx: PrintContext) {
     ctx2.shadowBlur = 8;
     ctx2.fillRect(ox, oy, pl.W * k, pl.H * k);
     ctx2.shadowBlur = 0;
-    const img = await ctx.preview(ref);
+    // kleiner Ausschnitt: schärferes Bild der Seite (erst wenn Ziehen/Zoomen ruht), sonst die Vorschau der Ansicht
+    const key = `${ref.id}:${Math.round(vp.width / cut.w)}`;
+    const img = scharf?.key === key ? scharf.c : await ctx.preview(ref);
+    if (viewMode() && cut.w < vp.width * 0.6 && scharf?.key !== key) {
+      clearTimeout(scharfTimer);
+      scharfTimer = window.setTimeout(async () => {
+        const { canvas: c } = await session.renderPage(ref, Math.min(12, (2 * 520) / cut.w), { maxSide: 6000 });
+        scharf = { key, c };
+        void drawPreview();
+      }, 250);
+    }
     const x = ox + ((pl.W - pl.w) / 2) * k;
     const y = oy + ((pl.H - pl.h) / 2) * k;
+    lay = { x, y, w: pl.w * k, h: pl.h * k, cut };
     ctx2.save();
     ctx2.beginPath();
     ctx2.rect(ox, oy, pl.W * k, pl.H * k);
@@ -218,6 +243,44 @@ export async function printDocument(ctx: PrintContext) {
     info.textContent = `Papier ${paper.name} ${pl.W > pl.H ? "quer" : "hoch"} · Seite ${Math.round(pw)} × ${Math.round(ph)} mm · Druck ${pct} %`;
     if (pl.tooBig) error.textContent = `Seite ${list[previewPos] + 1} ist größer als das Papier und wird in tatsächlicher Größe abgeschnitten.`;
   };
+
+  // Ausschnitt verschieben und zoomen (nur bei „Sichtbarer Bereich“)
+  const imBild = (e: MouseEvent) => {
+    const r = canvas.getBoundingClientRect(), f = canvas.width / r.width;
+    return { x: (e.clientX - r.left) * f, y: (e.clientY - r.top) * f };
+  };
+  let zug: { x: number; y: number; cut: Rect } | null = null;
+  canvas.addEventListener("pointerdown", (e) => {
+    if (!viewMode() || !vcut || !lay || e.button !== 0) return;
+    zug = { ...imBild(e), cut: vcut };
+    canvas.setPointerCapture(e.pointerId);
+    canvas.classList.add("zieht");
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!zug || !lay) return;
+    const p = imBild(e), k = lay.cut.w / lay.w;
+    vcut = klemmen({ ...zug.cut, x: zug.cut.x - (p.x - zug.x) * k, y: zug.cut.y - (p.y - zug.y) * k });
+    void drawPreview();
+  });
+  const loslassen = () => ((zug = null), canvas.classList.remove("zieht"));
+  canvas.addEventListener("pointerup", loslassen);
+  canvas.addEventListener("pointercancel", loslassen);
+  canvas.addEventListener("wheel", (e) => {
+    if (!viewMode() || !vcut || !lay || !vpCut) return;
+    e.preventDefault();
+    const p = imBild(e), k = lay.cut.w / lay.w;
+    // Punkt unter der Maus bleibt stehen
+    const px = lay.cut.x + (p.x - lay.x) * k, py = lay.cut.y + (p.y - lay.y) * k;
+    const f = e.deltaY > 0 ? 1.15 : 1 / 1.15;
+    const w = Math.max(20, Math.min(vpCut.width, vpCut.height * (vcut.w / vcut.h), vcut.w * f)), h = (w * vcut.h) / vcut.w;
+    vcut = klemmen({ x: px - (px - vcut.x) * (w / vcut.w), y: py - (py - vcut.y) * (h / vcut.h), w, h });
+    void drawPreview();
+  }, { passive: false });
+  const schiebbar = () => {
+    canvas.classList.toggle("schiebbar", viewMode());
+    hinweis.hidden = !viewMode();
+  };
+  for (const e of [pageOpts, scaleOpts]) e.addEventListener("change", schiebbar);
 
   for (const e of [paperSel, orientSel, copies, rangeInput, gray]) e.addEventListener("input", () => void drawPreview());
   for (const e of [pageOpts, scaleOpts]) e.addEventListener("change", () => void drawPreview());
@@ -252,7 +315,8 @@ export async function printDocument(ctx: PrintContext) {
     row("", el("label", { class: "opt" }, annots, " Kommentare, Stempel und Unterschriften drucken"), el("label", { class: "opt" }, gray, " Graustufen")),
     error,
   );
-  const right = el("div", { class: "print-right" }, canvas, el("div", { class: "row" }, prevBtn, navLabel, nextBtn), info);
+  schiebbar();
+  const right = el("div", { class: "print-right" }, canvas, el("div", { class: "row" }, prevBtn, navLabel, nextBtn), info, hinweis);
   const body = el("div", { class: "print-dlg" }, left, right);
 
   const ok = await modal({
@@ -300,7 +364,8 @@ export async function printDocument(ctx: PrintContext) {
     let bytes = session.readOnly
       ? await unprotectPdf(session.sources[0].bytes, session.openPassword)
       : await exportPdf(await session.exportSources({ forPrint: true }), session.state, { skipAnnots: !annots.checked });
-    if (viewMode() && ctx.visible) bytes = await cropPage(bytes, ctx.visible.index, ctx.visible.rect);
+    const cr = cutPdf();
+    if (viewMode() && ctx.visible && cr) bytes = await cropPage(bytes, ctx.visible.index, cr);
     prog.set(1, 2, `${list.length} Seite(n) werden an „${job.printer}“ gesendet …`);
     await invoke("print_run", bytes, { headers: { job: encodeURIComponent(JSON.stringify(job)) } });
     prog.close();

@@ -356,3 +356,6 @@ kbd { background: #f3f3f3; border: 1px solid #d0d0d0; border-bottom-width: 2px; 
 .ocr-dlg .ocr-g { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; }
 .ocr-dlg .ocr-g label { display: flex; align-items: center; gap: 6px; }
 .ocr-dlg .ocr-von { width: 120px; }
+/* Druck: Ausschnitt in der Vorschau verschieben und zoomen */
+.print-preview.schiebbar { cursor: grab; touch-action: none; }
+.print-preview.schiebbar.zieht { cursor: grabbing; }
