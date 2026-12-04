@@ -69,7 +69,9 @@ type Drag =
   // Auswahlrahmen auf freier Fläche (Wunsch 04.12.2026): alle Anmerkungen darin wählen – Entf löscht sie gemeinsam
   | { kind: "rahmen"; pv: PageView; start: Pt; end: Pt }
   // Radiergummi: was der Zeiger berührt, verschwindet – gelöscht wird beim Loslassen in einem Schritt
-  | { kind: "radier"; pv: PageView };
+  | { kind: "radier"; pv: PageView }
+  // mehrere gewählte gemeinsam verschieben (nach dem Auswahlrahmen) – gezeichnet über „versatz“, gespeichert beim Loslassen in einem Schritt
+  | { kind: "mehrMove"; pv: PageView; start: Pt; moved: boolean };
 
 const PROPS_KEY = "pdfeditor.props";
 
@@ -92,6 +94,7 @@ export class Tools {
   /** Auswahlrahmen beim Ziehen (PDF-Raum) und was der Radiergummi gerade berührt hat */
   rahmen: { pageId: string; rect: Rect } | null = null;
   radiert: { pageId: string; ids: Set<string> } | null = null;
+  versatz: { pageId: string; ids: Set<string>; dx: number; dy: number } | null = null;
   draft: { pageId: string; annot: Annot } | null = null;
   /** Bild für Unterschrift/Bild-Werkzeug */
   pending: { dataUrl: string; w: number; h: number } | null = null;
@@ -273,8 +276,10 @@ export class Tools {
           this.waehleMehr(pv.ref.id, vorher.includes(hit.id) ? vorher.filter((x) => x !== hit.id) : [...vorher, hit.id]);
           return;
         }
-        if (hit && this.mehr?.pageId === pv.ref.id && this.mehr.ids.includes(hit.id)) {   // eine der gewählten: bleibt die Auswahl
+        if (hit && this.mehr?.pageId === pv.ref.id && this.mehr.ids.includes(hit.id)) {   // eine der gewählten: alle gemeinsam verschieben
           e.preventDefault();
+          this.drag = { kind: "mehrMove", pv, start: pdf, moved: false };
+          this.viewer.content.setPointerCapture(e.pointerId);
           return;
         }
         if (!hit && !(e.target as HTMLElement).closest?.(".textLayer span")) {   // freie Fläche (kein Text darunter): Auswahlrahmen
@@ -398,6 +403,14 @@ export class Tools {
       this.radieren(d.pv, p);
       return;
     }
+    if (d.kind === "mehrMove") {
+      const dx = p.x - d.start.x, dy = p.y - d.start.y;
+      if (!d.moved && Math.hypot(dx, dy) * this.viewer.scale < 3) return;
+      d.moved = true;
+      this.versatz = { pageId: d.pv.ref.id, ids: new Set(this.mehr?.ids ?? []), dx, dy };
+      this.viewer.redrawAnnots(d.pv.ref.id);
+      return;
+    }
     if (d.kind === "move") {
       const dx = p.x - d.start.x;
       const dy = p.y - d.start.y;
@@ -438,6 +451,13 @@ export class Tools {
       if (dist(d.start, d.end) * this.viewer.scale < 4) return void this.viewer.redrawAnnots(d.pv.ref.id);
       const ids = this.waehlbar(d.pv.ref.id).filter((a) => { const b = annotBounds(a); return b && b.x < R.x + R.w && b.x + b.w > R.x && b.y < R.y + R.h && b.y + b.h > R.y; }).map((a) => a.id);
       this.waehleMehr(d.pv.ref.id, ids);
+      return;
+    }
+    if (d.kind === "mehrMove") {
+      const v = this.versatz;
+      this.versatz = null;
+      if (d.moved && v) this.session.setAnnots(d.pv.ref.id, this.session.annotsOf(d.pv.ref.id).map((a) => (v.ids.has(a.id) ? moveAnnot(a, v.dx, v.dy) : a)));   // ein Schritt
+      else this.viewer.redrawAnnots(d.pv.ref.id);
       return;
     }
     if (d.kind === "radier") {

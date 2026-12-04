@@ -2,7 +2,7 @@
 
 import type { Annot, FontFamily, OcrWord, PageScale, Pt, Rect } from "../core/types";
 import type { PageViewport } from "../core/viewport";
-import { annotBounds, areaLabel, centroid, hasRect, lengthLabel, symbolLines } from "../core/geometry";
+import { annotBounds, areaLabel, centroid, hasRect, lengthLabel, moveAnnot, symbolLines } from "../core/geometry";
 import { MARKER_OPACITY } from "../core/annotations";
 import { uprightFrame, quadsOf } from "../core/annotations";
 
@@ -244,7 +244,8 @@ function ocrLayer(words: OcrWord[], vp: PageViewport, stufe: (w: OcrWord) => "ro
   return g;
 }
 
-export function renderAnnotLayer(svg: SVGSVGElement, list: Annot[], vp: PageViewport, opts: { scale?: PageScale; selected?: string | null; draft?: Annot | null; hidden?: string | null; hits?: Rect[]; current?: Rect | null; ocr?: ((w: OcrWord) => "rot" | "orange" | null) | null; mehr?: string[]; weg?: Set<string> | null; rahmen?: Rect | null }) {
+export function renderAnnotLayer(svg: SVGSVGElement, list: Annot[], vp: PageViewport, opts: { scale?: PageScale; selected?: string | null; draft?: Annot | null; hidden?: string | null; hits?: Rect[]; current?: Rect | null; ocr?: ((w: OcrWord) => "rot" | "orange" | null) | null; mehr?: string[]; weg?: Set<string> | null; rahmen?: Rect | null; versatz?: { ids: Set<string>; dx: number; dy: number } | null }) {
+  const v = opts.versatz, zeig = (a: Annot) => (v?.ids.has(a.id) ? moveAnnot(a, v.dx, v.dy) : a);   // gemeinsames Verschieben: an der neuen Stelle zeigen
   svg.replaceChildren();
   svg.setAttribute("width", String(vp.width));
   svg.setAttribute("height", String(vp.height));
@@ -256,7 +257,7 @@ export function renderAnnotLayer(svg: SVGSVGElement, list: Annot[], vp: PageView
   }
   for (const a of list) {
     if (a.id === opts.hidden || opts.weg?.has(a.id)) continue;
-    const e = annotElement(a, vp, opts.scale);
+    const e = annotElement(zeig(a), vp, opts.scale);
     if (e) {
       e.dataset.id = a.id;
       svg.append(e);
@@ -276,7 +277,7 @@ export function renderAnnotLayer(svg: SVGSVGElement, list: Annot[], vp: PageView
   }
   for (const id of opts.mehr ?? []) {   // mehrere gewählt: Rahmen ohne Griff
     const a = list.find((x) => x.id === id);
-    const e = a && selectionElement(a, vp, false);
+    const e = a && selectionElement(zeig(a), vp, false);
     if (e) svg.append(e);
   }
   if (opts.rahmen) {

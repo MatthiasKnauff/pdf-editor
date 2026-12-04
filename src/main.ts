@@ -108,6 +108,7 @@ function createDoc(): Doc {
       mehr: doc.tools?.mehr?.pageId === pageId ? doc.tools.mehr.ids : [],
       weg: doc.tools?.radiert?.pageId === pageId ? doc.tools.radiert.ids : null,
       rahmen: doc.tools?.rahmen?.pageId === pageId ? doc.tools.rahmen.rect : null,
+      versatz: doc.tools?.versatz?.pageId === pageId ? doc.tools.versatz : null,
     }),
     wantsText: () => doc.tools?.wantsText() ?? true,
     onPageChange: (i) => {
