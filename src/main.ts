@@ -12,7 +12,7 @@ import type { Annot, DocState, PageRef, Rect } from "./core/types";
 import { showMenu } from "./ui/menu";
 import { Sidebar } from "./view/sidebar";
 import { checkForUpdates as checkUpdates } from "./features/updates";
-import { PortalSync, einladen, isPortalLink, loadPlan } from "./features/bauportal";
+import { PortalSync, isPortalLink, loadPlan } from "./features/bauportal";
 import { RundePanel } from "./features/runde";
 import { PortalPanel, planPdf, projekte, teilen, type Projekt } from "./features/portalPanel";
 import { waehleQuellen } from "./features/quelle";
@@ -774,16 +774,21 @@ async function openPortal(link: string) {
  *  Eigene Datei vom Rechner: erst im Projekt teilen (als Dokument, Ordner „Skizzen“), dann diese Fassung öffnen – darauf skizzieren alle gemeinsam. */
 const GETEILT = new WeakMap<Doc, Doc>();   // eigene Datei → ihr geteiltes Register (erneut einladen ohne neue Ablage)
 
+/** Randleiste „Zusammenarbeit“ auf, Fokus ins Suchfeld der Kolleg:innen */
+function zuRunde() {
+  if (sidebar.active !== "runde") sidebar.show("runde");
+  runde.einladenFokus();
+}
+
 async function einladenAktuell() {
   if (cur.portal) {
-    if (sidebar.active !== "runde") sidebar.show("runde");   // Randleiste mit allen, die mitmachen, und den Links
-    return void (await einladen(cur.portal.plan));
+    return zuRunde();   // Randleiste: wer mitmacht, Kolleg:innen anwählen, Links
   }
   if (!settings().portalToken || !session.isOpen) return;
   const schon = GETEILT.get(cur);
   if (schon?.portal && docs.includes(schon)) {
     activate(schon);
-    return void (await einladen(schon.portal.plan));
+    return zuRunde();
   }
   const lokal = cur;
   let liste: Projekt[];
@@ -810,9 +815,8 @@ async function einladenAktuell() {
   const geteilt = (cur as Doc).portal;   // openPortal hat das neue Register aktiviert
   if (geteilt) {
     GETEILT.set(lokal, cur);
-    if (sidebar.active !== "runde") sidebar.show("runde");
     toast("Geteilte Fassung geöffnet – hier skizziert ihr gemeinsam.", "info", 4500);
-    await einladen(geteilt.plan);
+    zuRunde();
   }
 }
 

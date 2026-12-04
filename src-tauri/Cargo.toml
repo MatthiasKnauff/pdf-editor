@@ -1,6 +1,6 @@
 [package]
 name = "pdf-editor"
-version = "0.3.5"
+version = "0.3.6"
 description = "PDF-Viewer und -Editor für Windows"
 authors = ["Matthias Knauff"]
 edition = "2021"

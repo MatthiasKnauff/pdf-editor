@@ -8,7 +8,6 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Session } from "../core/session";
 import type { Annot, DocState, PageRef } from "../core/types";
 import { isLocked } from "../core/geometry";
-import { alertBox, el, modal, toast } from "../ui/dialog";
 import { anchorOf, annotOf, pageOfAnchor, strokeFrame, strokeKey, strokeOf, syncable, type RemoteStroke } from "../core/portal";
 
 export interface Plan {
@@ -76,49 +75,14 @@ export async function loadPlan(link: string): Promise<{ plan: Plan; pdf: Uint8Ar
   return { plan, pdf: await bytes(plan.pdf) };
 }
 
-/** Kolleg:innen zum Mitskizzieren auf diesem Plan einladen – sie sehen den Hinweis im Bauportal (im Neuaufbau auch im verbundenen PDF-Editor) */
-export async function einladen(plan: Plan): Promise<void> {
-  if (!plan.kollegen || !plan.einladen) return;
-  let leute: { id: string; name: string }[];
-  try {
-    leute = (await json<{ kollegen: { id: string; name: string }[] }>("GET", plan.kollegen)).kollegen;
-  } catch (e) {
-    return void alertBox("Einladen", e instanceof Error ? e.message : String(e));
-  }
-  const an = new Set<string>();
-  const such = el("input", { type: "search", class: "side-search", placeholder: "Name suchen …" }) as HTMLInputElement;
-  const liste = el("div", { class: "cmp-pick-list" });
-  const zeichne = () => {
-    const w = such.value.toLowerCase().split(/\s+/).filter(Boolean);
-    liste.replaceChildren(...leute.filter((k) => w.every((x) => k.name.toLowerCase().includes(x))).map((k) => {
-      const cb = el("input", { type: "checkbox" }) as HTMLInputElement;
-      cb.checked = an.has(k.id);
-      const row = el("label", { class: "pt-row cmp-pick" + (cb.checked ? " sel" : "") }, cb, el("span", {}, k.name));
-      cb.onchange = () => {
-        if (cb.checked) an.add(k.id);
-        else an.delete(k.id);
-        row.classList.toggle("sel", cb.checked);
-      };
-      return row;
-    }));
-    if (!liste.children.length) liste.append(el("div", { class: "side-hint" }, "Niemand gefunden"));
-  };
-  such.oninput = zeichne;
-  zeichne();
-  const ok = await modal({
-    title: `Zum Mitskizzieren einladen – ${plan.name}`,
-    body: el("div", {}, el("p", { class: "muted" }, "Die Eingeladenen bekommen dieselbe Datei angezeigt – im verbundenen PDF-Editor geht sie gleich auf, sonst kommt ein Hinweis im Bauportal."), such, liste),
-    buttons: [{ label: "Abbrechen", value: false }, { label: "Einladen", value: true, primary: true }],
-    cancelValue: false,
-    validate: (v) => !v || an.size > 0,
-  });
-  if (!ok) return;
-  try {
-    const r = await json<{ eingeladen: number }>("POST", plan.einladen, { an: [...an] });
-    toast(r.eingeladen === 1 ? "1 Person eingeladen" : `${r.eingeladen} Personen eingeladen`);
-  } catch (e) {
-    await alertBox("Einladen", e instanceof Error ? e.message : String(e));
-  }
+/** Wen man auf diesem Plan zum Mitskizzieren einladen kann (Randleiste „Zusammenarbeit“) */
+export async function kollegen(plan: Plan): Promise<{ id: string; name: string }[]> {
+  return plan.kollegen ? (await json<{ kollegen: { id: string; name: string }[] }>("GET", plan.kollegen)).kollegen : [];
+}
+
+/** Einladen – sie sehen den Hinweis im Bauportal, im verbundenen PDF-Editor geht dieselbe Datei gleich auf */
+export async function einladenAn(plan: Plan, an: string[]): Promise<number> {
+  return (await json<{ eingeladen: number }>("POST", plan.einladen!, { an })).eingeladen;
 }
 
 export type SyncStatus = { ok: true; text: string } | { ok: false; text: string };
@@ -128,6 +92,10 @@ const mapAnnots = (s: DocState, fn: (a: Annot) => Annot | null): DocState => {
   for (const [id, l] of Object.entries(s.annots)) annots[id] = l.map(fn).filter((a): a is Annot => a !== null);
   return { ...s, annots };
 };
+
+/** Takt beim gemeinsamen Skizzieren (04.12.2026: 1–2 s waren zu lang): eigene Striche nach dem Zeichnen gleich hinaus,
+ *  fremde so oft holen wie die Seite im Bauportal */
+const PUSH_MS = 120, POLL_MS = 700;
 
 /** Laufender Abgleich eines Registers mit dem Bauportal */
 export class PortalSync {
@@ -141,6 +109,7 @@ export class PortalSync {
   private pollTimer = 0;
   private off: () => void;
   private failed = false;
+  private busy = 0;
   status: SyncStatus = { ok: true, text: "Bauportal: verbunden" };
 
   constructor(private session: Session, readonly plan: Plan, private onStatus: (s: SyncStatus) => void) {
@@ -148,10 +117,16 @@ export class PortalSync {
     this.off = session.on((r) => {
       if (r !== "state") return;
       clearTimeout(this.pushTimer);
-      this.pushTimer = window.setTimeout(() => this.queue(() => this.push()), 400);
+      this.pushTimer = window.setTimeout(() => this.queue(() => this.push()), PUSH_MS);
     });
     this.queue(() => this.poll());
-    this.pollTimer = window.setInterval(() => this.queue(() => this.poll()), 5000);
+    // wie im Bauportal (700 ms): sichtbar oft nachfragen, sonst alle 5 s; nie zwei Abfragen übereinander
+    let zuletzt = Date.now();
+    this.pollTimer = window.setInterval(() => {
+      if (this.busy || (document.visibilityState !== "visible" && Date.now() - zuletzt < 5000)) return;
+      zuletzt = Date.now();
+      this.queue(() => this.poll());
+    }, POLL_MS);
   }
 
   stop() {
@@ -168,10 +143,11 @@ export class PortalSync {
   }
 
   private queue(job: () => Promise<void>) {
+    this.busy++;
     this.chain = this.chain.then(job).then(
       () => this.report(true),
       (e) => this.report(false, e),
-    );
+    ).finally(() => void this.busy--);
   }
 
   private report(ok: boolean, e?: unknown) {
