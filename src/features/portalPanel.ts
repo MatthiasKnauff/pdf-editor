@@ -10,7 +10,7 @@ import { PortalError, json, loadPlan } from "./bauportal";
 import { el } from "../ui/dialog";
 import { icon } from "../ui/icons";
 
-interface Projekt { id: string; nummer: string; name: string; archiviert: boolean }
+export interface Projekt { id: string; nummer: string; name: string; archiviert: boolean }
 interface Eintrag { name: string; ordner: boolean; groesse: number; geaendert: string }
 interface Einladung { id: string; projekt: string; pfad: string; name: string; von: string; zeit: string }
 export interface Stand { index: string; pfad: string; geaendert: string }
@@ -95,6 +95,19 @@ export async function planLink(projekt: string, pfad: string) {
   return `pdfeditor://open?u=${encodeURIComponent(r.adresse)}`;
 }
 
+/** Projekte, die man im Bauportal sehen darf (aktive zuerst) */
+export async function projekte(): Promise<Projekt[]> {
+  return (await json<{ projekte: Projekt[] }>("GET", `${base()}/pdfeditor/konto/projekte`, undefined, token())).projekte;
+}
+
+/** eigene Datei im Projekt teilen (Wunsch 04.12.2026): legt sie als Dokument ab, zurück kommt der Plan-Link wie beim Öffnen */
+export async function teilen(projekt: string, name: string, pdf: Uint8Array, vorschau: string): Promise<string> {
+  let bin = "";
+  for (let i = 0; i < pdf.length; i += 0x8000) bin += String.fromCharCode(...pdf.subarray(i, i + 0x8000));
+  const r = await json<{ adresse: string }>("POST", `${base()}/pdfeditor/konto/teilen`, { projekt, name, inhalt: btoa(bin), vorschau }, token());
+  return `pdfeditor://open?u=${encodeURIComponent(r.adresse)}`;
+}
+
 /** PDF einer Datei aus dem gewählten Projekt (z. B. für den Planvergleich) */
 export async function planPdf(pfad: string): Promise<Uint8Array> {
   return (await loadPlan(await planLink(settings().portalProjekt, pfad))).pdf;
@@ -116,7 +129,7 @@ export class PortalPanel {
       void this.checkInvites();
     });
     this.render();
-    window.setInterval(() => void this.checkInvites(), 60_000);
+    window.setInterval(() => void this.checkInvites(), 20_000);
     void this.checkInvites();
   }
 
@@ -246,7 +259,7 @@ export class PortalPanel {
   }
 
   private async loadProjects() {
-    this.projekte = (await json<{ projekte: Projekt[] }>("GET", `${base()}/pdfeditor/konto/projekte`, undefined, token())).projekte;
+    this.projekte = await projekte();
   }
 
   // ---------- Einladungen zum Skizzieren: kleines Hinweisfenster ----------
@@ -263,17 +276,20 @@ export class PortalPanel {
     for (const x of list) if (!this.shown.has(x.id)) this.invite(x);
   }
 
+  /** Einladung: die Datei geht gleich auf (Wunsch 04.12.2026 – „automatisch die gleiche Datei“), dazu ein kurzer Hinweis.
+   *  Ältere als ein Tag (Editor war zu) nur mit Knopf, damit beim Start nicht viele Register auf einmal aufgehen. */
   private invite(x: Einladung) {
     this.shown.add(x.id);
     const p = this.projekte.find((q) => q.id === x.projekt);
-    const later = el("button", { class: "btn small" }, "Später");
+    const frisch = Date.now() - Date.parse(x.zeit) < 24 * 3600_000;
+    const later = el("button", { class: "btn small" }, frisch ? "OK" : "Später");
     const go = el("button", { class: "btn small primary" }, "Öffnen");
     const box = el(
       "div",
       { class: "portal-invite", role: "alert" },
       el("div", { class: "pi-title" }, icon("portal", 16), "Einladung zum Skizzieren"),
-      el("div", {}, `${x.von || "Jemand"} lädt dich ein: `, el("b", {}, x.name || x.pfad.split("/").pop() || "Plan"), p ? ` (${[p.nummer, p.name].filter(Boolean).join(" · ")})` : ""),
-      el("div", { class: "pi-btns" }, later, go),
+      el("div", {}, `${x.von || "Jemand"} lädt dich ein: `, el("b", {}, x.name || x.pfad.split("/").pop() || "Plan"), p ? ` (${[p.nummer, p.name].filter(Boolean).join(" · ")})` : "", frisch ? " – ist geöffnet." : ""),
+      el("div", { class: "pi-btns" }, ...(frisch ? [later] : [later, go])),
     );
     let host = document.querySelector<HTMLElement>(".portal-invites");
     if (!host) {
@@ -281,11 +297,15 @@ export class PortalPanel {
       document.body.append(host);
     }
     host.append(box);
-    later.onclick = () => box.remove();
-    go.onclick = async () => {
-      box.remove();
+    const oeffnen = async () => {
       await this.openPlan(x.projekt, x.pfad);
       await json("POST", `${base()}/pdfeditor/konto/einladungen/${encodeURIComponent(x.id)}/erledigt`, {}, token()).catch(() => undefined);
     };
+    later.onclick = () => box.remove();
+    go.onclick = () => (box.remove(), void oeffnen());
+    if (frisch) {
+      void oeffnen();
+      window.setTimeout(() => box.remove(), 20_000);
+    }
   }
 }

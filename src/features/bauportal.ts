@@ -105,7 +105,7 @@ export async function einladen(plan: Plan): Promise<void> {
   zeichne();
   const ok = await modal({
     title: `Zum Mitskizzieren einladen – ${plan.name}`,
-    body: el("div", {}, el("p", { class: "muted" }, "Die Eingeladenen sehen einen Hinweis im Bauportal und können gleich mitskizzieren."), such, liste),
+    body: el("div", {}, el("p", { class: "muted" }, "Die Eingeladenen bekommen dieselbe Datei angezeigt – im verbundenen PDF-Editor geht sie gleich auf, sonst kommt ein Hinweis im Bauportal."), such, liste),
     buttons: [{ label: "Abbrechen", value: false }, { label: "Einladen", value: true, primary: true }],
     cancelValue: false,
     validate: (v) => !v || an.size > 0,

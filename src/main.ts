@@ -13,7 +13,7 @@ import { showMenu } from "./ui/menu";
 import { Sidebar } from "./view/sidebar";
 import { checkForUpdates as checkUpdates } from "./features/updates";
 import { PortalSync, einladen, isPortalLink, loadPlan } from "./features/bauportal";
-import { PortalPanel, planLink, planPdf } from "./features/portalPanel";
+import { PortalPanel, planLink, planPdf, projekte, teilen, type Projekt } from "./features/portalPanel";
 import { waehleQuellen } from "./features/quelle";
 import { askRestore, backup, discardBackup, findBackups, loadBackup } from "./features/recovery";
 import { tempDir } from "@tauri-apps/api/path";
@@ -444,7 +444,7 @@ const tabs: RibbonTab[] = [
         { id: "cross", label: "Kreuz", icon: "cross", run: T("cross") },
       ] },
       { label: "Bauportal", items: [
-        { id: "invite", label: "Einladen", icon: "portal", big: true, title: "Kolleg:innen zum Mitskizzieren auf diesem Plan einladen (bei Plänen aus dem Bauportal)", run: () => void (cur.portal && einladen(cur.portal.plan)) },
+        { id: "invite", label: "Einladen", icon: "portal", big: true, title: "Kolleg:innen zum Mitskizzieren einladen – sie bekommen dieselbe Datei angezeigt (eigene Dateien werden dafür im Projekt geteilt)", run: () => void einladenAktuell() },
       ] },
       { label: "Einfügen", items: [
         { id: "stamp", label: "Stempel", icon: "stamp", big: true, run: T("stamp") },
@@ -607,7 +607,7 @@ function refreshUi() {
   ribbon.setEnabled("redo", session.canRedo);
   // nur mit dem Bauportal nutzbar: erst sichtbar, wenn verbunden oder ein Plan aus dem Bauportal offen ist
   ribbon.setVisible("invite", !!settings().portalToken || docs.some((d) => d.portal));
-  ribbon.setEnabled("invite", !!cur.portal?.plan.einladen);
+  ribbon.setEnabled("invite", !!cur.portal?.plan.einladen || (!!settings().portalToken && open && !cur.portal));
   (colorBox as any).render?.();
   for (const b of [widthBox, fillBox, sizeBox, fontBox]) (b.querySelector("select") as any)?.sync?.();
   updateStatus();
@@ -760,6 +760,73 @@ async function openPortal(link: string) {
     bar.close();
     await alertBox("Bauportal", `Der Plan konnte nicht geladen werden: ${String(e).replace(/^Error: /, "")}`);
   }
+}
+
+/** Einladen (Wunsch 04.12.2026): die Eingeladenen bekommen dieselbe Datei angezeigt. Plan aus dem Bauportal: direkt.
+ *  Eigene Datei vom Rechner: erst im Projekt teilen (als Dokument, Ordner „Skizzen“), dann diese Fassung öffnen – darauf skizzieren alle gemeinsam. */
+const GETEILT = new WeakMap<Doc, Doc>();   // eigene Datei → ihr geteiltes Register (erneut einladen ohne neue Ablage)
+
+async function einladenAktuell() {
+  if (cur.portal) return void (await einladen(cur.portal.plan));
+  if (!settings().portalToken || !session.isOpen) return;
+  const schon = GETEILT.get(cur);
+  if (schon?.portal && docs.includes(schon)) {
+    activate(schon);
+    return void (await einladen(schon.portal.plan));
+  }
+  const lokal = cur;
+  let liste: Projekt[];
+  try {
+    liste = (await projekte()).filter((p) => !p.archiviert);
+  } catch (e) {
+    return void (await alertBox("Einladen", String(e).replace(/^Error: /, "")));
+  }
+  const projekt = await projektWaehlen(liste, settings().portalProjekt);
+  if (!projekt) return;
+  const bar = progress("Datei wird im Projekt geteilt", false);
+  let link: string;
+  try {
+    const pdf = await buildPdf();
+    const ref = session.state.pages[0];
+    const { canvas } = await session.renderPage(ref, 400 / session.viewport(ref, 1).width, { maxSide: 800 });
+    link = await teilen(projekt, session.name, pdf, canvas.toDataURL("image/jpeg", 0.8).split(",")[1]);
+  } catch (e) {
+    bar.close();
+    return void (await alertBox("Einladen", e instanceof ExportError ? e.message : `Die Datei konnte nicht geteilt werden: ${String(e).replace(/^Error: /, "")}`));
+  }
+  bar.close();
+  await openPortal(link);
+  const geteilt = (cur as Doc).portal;   // openPortal hat das neue Register aktiviert
+  if (geteilt) {
+    GETEILT.set(lokal, cur);
+    toast("Geteilte Fassung geöffnet – hier skizziert ihr gemeinsam.", "info", 4500);
+    await einladen(geteilt.plan);
+  }
+}
+
+/** Projekt fürs Teilen wählen (eigene Liste statt nativer Auswahl), vorgewählt das im Bereich Bauportal gewählte */
+async function projektWaehlen(liste: Projekt[], vor: string): Promise<string | null> {
+  let wahl = liste.some((p) => p.id === vor) ? vor : "";
+  const such = el("input", { type: "search", class: "side-search", placeholder: "Projekt suchen" }) as HTMLInputElement;
+  const box = el("div", { class: "cmp-pick-list" });
+  const zeichnen = () => {
+    const q = such.value.trim().toLowerCase();
+    box.replaceChildren(...liste.filter((p) => !q || `${p.nummer} ${p.name}`.toLowerCase().includes(q)).map((p) => {
+      const row = el("div", { class: "pt-row cmp-pick" + (p.id === wahl ? " sel" : "") }, el("span", { class: "pt-nr" }, p.nummer), el("span", {}, p.name));
+      row.onclick = () => ((wahl = p.id), zeichnen());
+      return row;
+    }));
+  };
+  such.oninput = zeichnen;
+  zeichnen();
+  const ok = await modal({
+    title: "Datei zum Einladen teilen",
+    body: el("div", {}, el("p", {}, `„${session.name}“ wird im Projekt abgelegt (Ordner „Skizzen“), damit alle Eingeladenen dieselbe Datei sehen.`), such, box),
+    buttons: [{ label: "Abbrechen", value: false }, { label: "Teilen und einladen", value: true, primary: true }],
+    cancelValue: false,
+    validate: () => (wahl ? true : (toast("Bitte ein Projekt wählen", "info"), false)),
+  });
+  return ok ? wahl : null;
 }
 
 /** Abgleich beenden – vorher Ausstehendes übertragen */
