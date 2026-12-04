@@ -87,6 +87,8 @@ export type AnnotType = Annot["type"];
 export interface OcrWord {
   text: string;
   rect: Rect;
+  /** Sicherheit der Erkennung 0–100 (100 = von Hand bestätigt); fehlt bei älteren Erkennungen */
+  c?: number;
 }
 
 /** Maßstab einer Seite: wie viele Meter entspricht 1 PDF-Punkt */

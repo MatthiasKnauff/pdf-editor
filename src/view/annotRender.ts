@@ -1,6 +1,6 @@
 // Anmerkungen als SVG über der Seite darstellen (gleiche Geometrie wie beim Export)
 
-import type { Annot, FontFamily, PageScale, Pt, Rect } from "../core/types";
+import type { Annot, FontFamily, OcrWord, PageScale, Pt, Rect } from "../core/types";
 import type { PageViewport } from "../core/viewport";
 import { annotBounds, areaLabel, centroid, hasRect, lengthLabel, symbolLines } from "../core/geometry";
 import { MARKER_OPACITY } from "../core/annotations";
@@ -225,10 +225,30 @@ export function selectionElement(a: Annot, vp: PageViewport): SVGElement | null 
 }
 
 /** Ebene einer Seite komplett neu zeichnen */
-export function renderAnnotLayer(svg: SVGSVGElement, list: Annot[], vp: PageViewport, opts: { scale?: PageScale; selected?: string | null; draft?: Annot | null; hidden?: string | null; hits?: Rect[]; current?: Rect | null }) {
+/** Ansicht „Erkannter Text“: jedes Wort farbig hinterlegt und lesbar darübergelegt */
+function ocrLayer(words: OcrWord[], vp: PageViewport, stufe: (w: OcrWord) => "rot" | "orange" | null) {
+  const g = s("g", { class: "ocr-text" });
+  const farbe = { rot: "#ffc9c9", orange: "#ffe8cc" } as const;
+  const rand = { rot: "#e03131", orange: "#f08c00" } as const;
+  words.forEach((w, i) => {
+    const r = vp.rectToView(w.rect);
+    const st = stufe(w);
+    const box = s("rect", { x: r.x, y: r.y, width: r.w, height: r.h, rx: 1.5, fill: st ? farbe[st] : "#d0ebff", "fill-opacity": 0.9, ...(st ? { stroke: rand[st], "stroke-width": st === "rot" ? 1.5 : 1 } : {}) });
+    // Schrift so hoch wie das Wort, Breite auf die erkannte Box gestaucht (erkannt wird auf der gezeigten Seite: Wörter stehen dort aufrecht)
+    const t = s("text", { x: r.x + r.w * 0.02, y: r.y + r.h / 2, "font-size": Math.max(4, r.h * 0.82), "font-family": FONT_CSS.sans, fill: st === "rot" ? "#a51111" : "#1b1b1b", "dominant-baseline": "central", textLength: Math.max(1, r.w * 0.96), lengthAdjust: "spacingAndGlyphs" });
+    t.textContent = w.text;
+    const e = s("g", { "data-ocr": i });
+    e.append(box, t);
+    g.append(e);
+  });
+  return g;
+}
+
+export function renderAnnotLayer(svg: SVGSVGElement, list: Annot[], vp: PageViewport, opts: { scale?: PageScale; selected?: string | null; draft?: Annot | null; hidden?: string | null; hits?: Rect[]; current?: Rect | null; ocr?: ((w: OcrWord) => "rot" | "orange" | null) | null }) {
   svg.replaceChildren();
   svg.setAttribute("width", String(vp.width));
   svg.setAttribute("height", String(vp.height));
+  if (opts.ocr) for (const a of list) if (a.type === "ocr") svg.append(ocrLayer(a.words, vp, opts.ocr));
   for (const h of opts.hits ?? []) {
     const r = vp.rectToView(h);
     const cur = opts.current && opts.current === h;

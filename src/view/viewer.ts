@@ -30,7 +30,7 @@ export interface PageView {
 
 export interface ViewerHooks {
   /** Zusatzinfos zum Zeichnen der Anmerkungen (Auswahl, Entwurf, Suchtreffer) */
-  overlay(pageId: string): { selected?: string | null; draft?: import("../core/types").Annot | null; hidden?: string | null; hits?: Rect[]; current?: Rect | null };
+  overlay(pageId: string): { selected?: string | null; draft?: import("../core/types").Annot | null; hidden?: string | null; hits?: Rect[]; current?: Rect | null; ocr?: ((w: import("../core/types").OcrWord) => "rot" | "orange" | null) | null };
   /** braucht das aktuelle Werkzeug die Textebene? */
   wantsText(): boolean;
   onPageChange(index: number): void;

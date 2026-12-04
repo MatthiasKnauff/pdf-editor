@@ -29,7 +29,8 @@ import { icon } from "./ui/icons";
 import { alertBox, choiceBox, confirmBox, el, modal, progress, promptBox, toast } from "./ui/dialog";
 import { Search } from "./features/search";
 import { chooseImage, chooseSignature } from "./features/signature";
-import { runOcr } from "./features/ocr";
+import { runOcr, ocrBereich, wortBerichtigen, textKopieren, textSpeichern, hatOcr, type OcrHooks } from "./features/ocr";
+import { stufe as ocrStufe } from "./features/woerter";
 import { comparePlans } from "./features/compare";
 import { printDocument } from "./features/print";
 
@@ -98,6 +99,7 @@ function createDoc(): Doc {
       hidden: doc.tools?.draft?.pageId === pageId ? doc.tools.hiddenId : null,
       hits: doc.search?.hitsOf(pageId) ?? [],
       current: doc.search?.current()?.pageId === pageId ? doc.search.current()!.rect : null,
+      ocr: doc.tools?.ocrSicht ? ocrStufe : null,
     }),
     wantsText: () => doc.tools?.wantsText() ?? true,
     onPageChange: (i) => {
@@ -109,6 +111,8 @@ function createDoc(): Doc {
   doc.viewer = v;
   v.content.addEventListener("contextmenu", (e) => onPageContextMenu(e));
   doc.tools = new Tools(s, v, () => doc === cur && refreshUi());
+  doc.tools.onOcrArea = (pv, rect) => void ocrBereich(s, pv.ref, rect, { zeigen: () => setOcrSicht(true, doc) });
+  doc.tools.onOcrWord = (pv, i) => void wortBerichtigen(s, pv.ref.id, i);
   doc.search = new Search(s, v, () => v.redrawAnnots());
   host.append(doc.search.el);
   doc.thumbs = new Thumbnails(s, v, {
@@ -409,6 +413,10 @@ const tabs: RibbonTab[] = [
       { label: "Suchen", items: [
         { id: "search", label: "Suchen", icon: "search", big: true, title: "Im Text suchen (Strg+F)", run: () => search.show() },
       ] },
+      { label: "Texterkennung", items: [
+        { id: "ocr", label: "Text erkennen", icon: "ocr", big: true, title: "Gescannte Seiten lesen und durchsuchbar machen (OCR)", run: () => void runOcr(session, viewer.currentIndex, ocrHooks()) },
+        { id: "ocrView", label: "Erkannter Text", icon: "eye", title: "Plan blass, erkannter Text darüber – unsichere Wörter orange, sehr unsichere rot; Klick auf ein Wort berichtigt es", run: () => setOcrSicht(!tools.ocrSicht) },
+      ] },
     ],
   },
   {
@@ -486,7 +494,11 @@ const tabs: RibbonTab[] = [
     label: "Werkzeuge",
     groups: [
       { label: "Texterkennung", items: [
-        { id: "ocr", label: "Texterkennung", icon: "ocr", big: true, title: "Gescannte Seiten durchsuchbar machen (OCR)", run: () => void runOcr(session, viewer.currentIndex) },
+        { id: "ocr", label: "Text erkennen", icon: "ocr", big: true, title: "Gescannte Seiten lesen und durchsuchbar machen (OCR) – Seiten und Sprache wählbar", run: () => void runOcr(session, viewer.currentIndex, ocrHooks()) },
+        { id: "ocrarea", label: "Bereich", icon: "rect", title: "Rahmen aufziehen: nur diesen Bereich erkennen und den Text kopieren", run: T("ocrarea") },
+        { id: "ocrView", label: "Erkannter Text", icon: "eye", title: "Plan blass, erkannter Text darüber – unsichere Wörter orange, sehr unsichere rot; Klick auf ein Wort berichtigt es", run: () => setOcrSicht(!tools.ocrSicht) },
+        { id: "ocrCopy", label: "Text kopieren", icon: "copy", title: "Erkannten Text der aktuellen Seite in die Zwischenablage", run: () => void textKopieren(session, currentRef()) },
+        { id: "ocrTxt", label: "Als .txt", icon: "fileText", title: "Erkannten Text aller Seiten als Textdatei speichern", run: () => void textSpeichern(session) },
       ] },
       { label: "Formular", items: [
         { id: "formHl", label: "Felder hervorheben", icon: "forms", run: () => { setShowFormFields(!showFormFields); viewer.refreshForms(); refreshUi(); } },
@@ -556,6 +568,20 @@ function updateStatus() {
   hint.textContent = session.isOpen ? TOOL_HINTS[tools.tool] : "";
 }
 
+const ocrHooks = (): OcrHooks => {
+  const d = cur;
+  return { zeigen: () => setOcrSicht(true, d), bereich: () => setTool("ocrarea") };
+};
+
+/** Ansicht „Erkannter Text“ eines Registers an/aus */
+function setOcrSicht(on: boolean, d: Doc = cur) {
+  if (d.tools.ocrSicht === on) return;
+  d.tools.ocrSicht = on;
+  d.viewer.scroller.classList.toggle("ocr-sicht", on);
+  d.viewer.redrawAnnots();
+  if (d === cur) refreshUi();
+}
+
 function currentRef(): PageRef | undefined {
   return session.state.pages[viewer.currentIndex];
 }
@@ -573,6 +599,10 @@ function refreshUi() {
   app.classList.toggle("empty", !open);
   for (const id of Object.keys(TOOL_HINTS)) ribbon.setActive(id, tools.tool === id);
   ribbon.setActive("formHl", showFormFields);
+  const ocrDa = open && hatOcr(session);
+  if (tools.ocrSicht && !ocrDa) setOcrSicht(false);
+  ribbon.setActive("ocrView", tools.ocrSicht);
+  for (const id of ["ocrView", "ocrCopy", "ocrTxt"]) ribbon.setEnabled(id, ocrDa);
   ribbon.setEnabled("undo", session.canUndo);
   ribbon.setEnabled("redo", session.canRedo);
   // nur mit dem Bauportal nutzbar: erst sichtbar, wenn verbunden oder ein Plan aus dem Bauportal offen ist

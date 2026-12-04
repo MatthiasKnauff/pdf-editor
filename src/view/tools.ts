@@ -12,7 +12,7 @@ import { settings } from "../core/settings";
 
 export type ToolId =
   | "select" | "hand" | "textedit" | "text" | "note" | "highlight" | "ink" | "line" | "arrow"
-  | "rect" | "ellipse" | "cloud" | "check" | "cross" | "marker" | "stamp" | "signature" | "image" | "measure" | "area" | "calibrate";
+  | "rect" | "ellipse" | "cloud" | "check" | "cross" | "marker" | "stamp" | "signature" | "image" | "measure" | "area" | "calibrate" | "ocrarea";
 
 export const TOOL_HINTS: Record<ToolId, string> = {
   select: "Klicken: Anmerkung wählen · Ziehen: verschieben · Entf: löschen · Doppelklick: Text bearbeiten",
@@ -36,6 +36,7 @@ export const TOOL_HINTS: Record<ToolId, string> = {
   measure: "Anfang anklicken, Ende anklicken (Umschalt: waagerecht/senkrecht) · Esc bricht ab",
   area: "Eckpunkte klicken · Doppelklick oder Enter schließt · Rücktaste: Punkt zurück · Esc: abbrechen",
   calibrate: "Anfang und Ende einer bekannten Strecke anklicken, dann echte Länge eingeben",
+  ocrarea: "Rahmen um den Text ziehen: nur dieser Bereich wird erkannt und kopiert · Esc bricht ab",
 };
 
 /** Werkzeuge zum Bearbeiten (öffnen das Register „Bearbeiten“) */
@@ -88,6 +89,11 @@ export class Tools {
   /** Messen/Kalibrieren: Anfang ist geklickt, der nächste Klick setzt das Ende */
   private twoClick: { pv: PageView; start: Pt } | null = null;
   private spaceDown = false;
+  /** Ansicht „Erkannter Text“ (Plan blass, erkannte Wörter darüber, ein Klick berichtigt) */
+  ocrSicht = false;
+  /** Texterkennung: aufgezogener Bereich bzw. angeklicktes erkanntes Wort */
+  onOcrArea?: (pv: PageView, rect: Rect) => void;
+  onOcrWord?: (pv: PageView, index: number) => void;
   private editor: HTMLTextAreaElement | null = null;
 
   constructor(private session: Session, private viewer: Viewer, private changed: () => void) {
@@ -196,6 +202,15 @@ export class Tools {
 
     switch (this.tool) {
       case "select": {
+        if (this.ocrSicht && this.onOcrWord) {
+          const words = this.session.annotsOf(pv.ref.id).flatMap((a) => (a.type === "ocr" ? a.words : []));
+          const i = words.findIndex((w) => pdf.x >= w.rect.x && pdf.x <= w.rect.x + w.rect.w && pdf.y >= w.rect.y && pdf.y <= w.rect.y + w.rect.h);
+          if (i >= 0) {
+            e.preventDefault();
+            this.onOcrWord(pv, i);
+            return;
+          }
+        }
         const sel = this.selected();
         if (sel && this.selection?.pageId === pv.ref.id && hasRect(sel) && this.onHandle(pv, sel, loc.view)) {
           e.preventDefault();
@@ -354,6 +369,12 @@ export class Tools {
     if (["stamp", "signature", "image", "check", "cross"].includes(d.tool)) {
       const a = dragged && draft ? draft : this.build(d.tool, d.pv, d.start, end, [], true);
       if (a) this.commitNew(d.pv.ref.id, { ...a, id: uid("a") });
+      return;
+    }
+    if (d.tool === "ocrarea") {
+      this.viewer.redrawAnnots(d.pv.ref.id);
+      this.setTool("select");
+      if (dragged) this.onOcrArea?.(d.pv, normRect(d.start, end));
       return;
     }
     if (!dragged && d.tool !== "ink" && d.tool !== "marker") {
@@ -534,6 +555,8 @@ export class Tools {
         return { id, type: tool, rect: normRect(a, b), color: p.color, width: p.width, fill: p.fill ?? undefined };
       case "highlight":
         return { id, type: "highlight", rect: normRect(a, b), color: p.highlight };
+      case "ocrarea":
+        return { id, type: "rect", rect: normRect(a, b), color: "#7048e8", width: 1.5 };
       case "measure":
       case "calibrate":
         return { id, type: "measure", a, b, color: tool === "calibrate" ? "#1971c2" : p.color };

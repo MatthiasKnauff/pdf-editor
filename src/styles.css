@@ -347,3 +347,12 @@ kbd { background: #f3f3f3; border: 1px solid #d0d0d0; border-bottom-width: 2px; 
 .cmp-pick-list .pt-section { cursor: default; }
 .pt-row.cmp-pick.sel { background: #d6e6fa; }
 .ribbon .group[hidden], .ribbon .rb[hidden] { display: none; }
+
+/* Texterkennung: Ansicht „Erkannter Text“ – Plan blass, Wörter darüber */
+.viewer.ocr-sicht .page .tiles, .viewer.ocr-sicht .page .preview { opacity: .22; }
+.viewer.ocr-sicht[data-tool="select"] .page { cursor: pointer; }
+.page svg .ocr-text text { pointer-events: none; }
+.viewer[data-tool="ocrarea"] .page { cursor: crosshair; }
+.ocr-dlg .ocr-g { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; }
+.ocr-dlg .ocr-g label { display: flex; align-items: center; gap: 6px; }
+.ocr-dlg .ocr-von { width: 120px; }
