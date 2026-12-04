@@ -194,7 +194,7 @@ export class RundePanel {
     // Links fürs Mitmachen im Browser
     const teile: Node[] = [kopf("Im Browser mitmachen")];
     const intern = el("button", { class: "btn small" }, icon("copy", 14), " Link für Kolleg:innen");
-    intern.title = "Öffnet den Plan im Bauportal (mit Anmeldung) – mitskizzieren im Browser, ohne PDF-Editor";
+    intern.title = "Öffnet den Plan im Bauportal (mit Anmeldung) – mitskizzieren im Browser, ohne den Bauportal PDF-Editor";
     intern.onclick = kopieren(r.link, "Link für Kolleg:innen");
     teile.push(el("div", { class: "runde-knoepfe" }, intern), el("div", { class: "runde-link", title: r.link }, kurz(r.link)));
     if (r.freie) {

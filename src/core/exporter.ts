@@ -220,7 +220,7 @@ export async function exportPdf(sources: SourceFile[], state: DocState, opts: Ex
     if (m.keywords !== undefined) base.setKeywords(m.keywords.split(/[,;]\s*/).filter(Boolean));
   }
   base.setModificationDate(new Date());
-  base.setProducer("PDF-Editor (pdf-lib, PDFium)");
+  base.setProducer("Bauportal PDF-Editor (pdf-lib, PDFium)");
 
   return base.save({ useObjectStreams: true });
 }

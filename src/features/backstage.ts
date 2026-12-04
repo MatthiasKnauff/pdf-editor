@@ -330,7 +330,7 @@ function settingsPage(): HTMLElement {
       "div",
       { class: "bs-card" },
       el("h2", {}, "Standardprogramm"),
-      el("p", { class: "muted" }, "Damit PDFs per Doppelklick im PDF-Editor öffnen: in Windows unter Einstellungen → Apps → Standard-Apps bei „.pdf“ den PDF-Editor wählen. Der Installer bietet das ebenfalls an."),
+      el("p", { class: "muted" }, "Damit PDFs per Doppelklick im Bauportal PDF-Editor öffnen: in Windows unter Einstellungen → Apps → Standard-Apps bei „.pdf“ den Bauportal PDF-Editor wählen. Der Installer bietet das ebenfalls an."),
     ),
   );
 }
@@ -347,7 +347,7 @@ function aboutPage(a: BackstageActions): HTMLElement {
   return el(
     "div",
     {},
-    el("h1", {}, "Über PDF-Editor"),
+    el("h1", {}, "Über Bauportal PDF-Editor"),
     el("div", { class: "bs-card" }, el("div", { class: "bs-row" }, el("span", {}, "Version"), ver), el("div", { class: "row" }, upd, log)),
     el(
       "div",

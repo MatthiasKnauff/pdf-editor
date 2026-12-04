@@ -161,7 +161,7 @@ export class PortalPanel {
     btn.disabled = true;
     try {
       const who = await invoke<string>("user_name").catch(() => "");
-      const v = await json<{ code: string; pruefzahl: string; adresse: string }>("POST", `${base()}/pdfeditor/verbinden`, { name: who ? `PDF-Editor (${who})` : "PDF-Editor" });
+      const v = await json<{ code: string; pruefzahl: string; adresse: string }>("POST", `${base()}/pdfeditor/verbinden`, { name: who ? `Bauportal PDF-Editor (${who})` : "Bauportal PDF-Editor" });
       await openUrl(v.adresse);
       const zahl = v.pruefzahl.replace(/(\d{3})(\d{3})/, "$1 $2");
       const cancel = el("button", { class: "btn small" }, "Abbrechen");

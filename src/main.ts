@@ -624,7 +624,7 @@ function refreshUi() {
 }
 
 function updateTitle() {
-  const t = session.isOpen ? `${session.dirty ? "• " : ""}${session.name} – PDF-Editor` : "PDF-Editor";
+  const t = session.isOpen ? `${session.dirty ? "• " : ""}${session.name} – Bauportal PDF-Editor` : "Bauportal PDF-Editor";
   document.title = t;
   void appWindow.setTitle(t).catch(() => undefined);
 }
@@ -664,7 +664,7 @@ function renderWelcome() {
     items.append(b);
   }
   welcome.replaceChildren(
-    el("div", { class: "welcome-box" }, el("h1", {}, "PDF-Editor"), el("p", { class: "muted" }, "PDF hierher ziehen oder öffnen"), openBtn, items),
+    el("div", { class: "welcome-box" }, el("h1", {}, "Bauportal PDF-Editor"), el("p", { class: "muted" }, "PDF hierher ziehen oder öffnen"), openBtn, items),
   );
 }
 
