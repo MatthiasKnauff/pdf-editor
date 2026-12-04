@@ -359,3 +359,15 @@ kbd { background: #f3f3f3; border: 1px solid #d0d0d0; border-bottom-width: 2px; 
 /* Druck: Ausschnitt in der Vorschau verschieben und zoomen */
 .print-preview.schiebbar { cursor: grab; touch-action: none; }
 .print-preview.schiebbar.zieht { cursor: grabbing; }
+/* Zusammenarbeit (Randleiste) */
+.runde-kopf { font-weight: 600; margin: 12px 0 6px; }
+.runde-liste { display: flex; flex-direction: column; gap: 2px; }
+.runde-zeile { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 3px 0; }
+.runde-punkt { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--f); flex: none; }
+.runde-punkt.an { background: var(--f); }
+.runde-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.runde-stand { font-size: 11px; border-radius: 8px; padding: 1px 7px; background: #eef1f5; color: #55606e; }
+.runde-stand.s-dabei { background: #d3f9d8; color: #2b8a3e; }
+.runde-stand.s-eingeladen { background: #fff3bf; color: #946800; }
+.runde-zusatz { width: 100%; padding-left: 16px; font-size: 11px; color: #6b7480; }
+.runde-knoepfe { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }

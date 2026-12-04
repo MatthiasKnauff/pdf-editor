@@ -13,6 +13,7 @@ import { showMenu } from "./ui/menu";
 import { Sidebar } from "./view/sidebar";
 import { checkForUpdates as checkUpdates } from "./features/updates";
 import { PortalSync, einladen, isPortalLink, loadPlan } from "./features/bauportal";
+import { RundePanel } from "./features/runde";
 import { PortalPanel, planPdf, projekte, teilen, type Projekt } from "./features/portalPanel";
 import { waehleQuellen } from "./features/quelle";
 import { askRestore, backup, discardBackup, findBackups, loadBackup } from "./features/recovery";
@@ -46,7 +47,11 @@ const status = el("div", { class: "status" });
 const welcome = el("div", { class: "welcome" });
 const tabbar = el("div", { class: "doc-tabs", role: "tablist" });
 document.body.append(app);
+const runde = new RundePanel();
 const sidebar = new Sidebar({
+  runde: () => runde.el,
+  rundeDa: () => !!cur?.portal,
+  rundeOffen: (an) => runde.offen(an),
   session: () => session,
   resized: () => docs.forEach((d) => d.thumbs?.resized()),
   portal: () => new PortalPanel((link) => openPortal(link)).el,
@@ -611,6 +616,7 @@ function refreshUi() {
   // nur mit dem Bauportal nutzbar: erst sichtbar, wenn verbunden oder ein Plan aus dem Bauportal offen ist
   ribbon.setVisible("invite", !!settings().portalToken || docs.some((d) => d.portal));
   ribbon.setEnabled("invite", !!cur.portal?.plan.einladen || (!!settings().portalToken && open && !cur.portal));
+  runde.zeige(cur.portal?.plan ?? null);
   (colorBox as any).render?.();
   for (const b of [widthBox, fillBox, sizeBox, fontBox]) (b.querySelector("select") as any)?.sync?.();
   updateStatus();
@@ -753,6 +759,8 @@ async function openPortal(link: string) {
       if (doc === cur) updateStatus();
       if (!st.ok) toast(st.text, "error", 5000);
     });
+    sidebar.refresh();   // Register „Zusammenarbeit“ erscheint
+    if (doc === cur) refreshUi();   // Randleiste zeigt diesen Plan
     renderTabs();
     updateStatus();
     toast(`Verbunden mit dem Bauportal – Ihre Skizzen werden sofort übertragen${plan.wer ? ` (als ${plan.wer})` : ""}.`, "info", 4500);
@@ -767,7 +775,10 @@ async function openPortal(link: string) {
 const GETEILT = new WeakMap<Doc, Doc>();   // eigene Datei → ihr geteiltes Register (erneut einladen ohne neue Ablage)
 
 async function einladenAktuell() {
-  if (cur.portal) return void (await einladen(cur.portal.plan));
+  if (cur.portal) {
+    if (sidebar.active !== "runde") sidebar.show("runde");   // Randleiste mit allen, die mitmachen, und den Links
+    return void (await einladen(cur.portal.plan));
+  }
   if (!settings().portalToken || !session.isOpen) return;
   const schon = GETEILT.get(cur);
   if (schon?.portal && docs.includes(schon)) {
@@ -799,6 +810,7 @@ async function einladenAktuell() {
   const geteilt = (cur as Doc).portal;   // openPortal hat das neue Register aktiviert
   if (geteilt) {
     GETEILT.set(lokal, cur);
+    if (sidebar.active !== "runde") sidebar.show("runde");
     toast("Geteilte Fassung geöffnet – hier skizziert ihr gemeinsam.", "info", 4500);
     await einladen(geteilt.plan);
   }

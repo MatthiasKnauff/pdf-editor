@@ -22,6 +22,8 @@ export interface Plan {
   /** wen man einladen kann / Einladungen anlegen (fehlt z. B. im Partnerportal) */
   kollegen?: string;
   einladen?: string;
+  /** wer dabei ist, Links teilen (fehlt im Neuaufbau noch) */
+  runde?: string;
 }
 
 export const isPortalLink = (s: string) => s.trim().toLowerCase().startsWith("pdfeditor://");
@@ -70,7 +72,7 @@ export async function loadPlan(link: string): Promise<{ plan: Plan; pdf: Uint8Ar
   if (!d.pdf || !d.striche) throw new Error("Unerwartete Antwort des Bauportals");
   const abs = (p: string) => new URL(p, at).href;
   const plan: Plan = { name: d.name || "Plan.pdf", wer: d.wer ?? "", pdf: abs(d.pdf), striche: abs(d.striche), ...(d.bild ? { bild: abs(d.bild) } : {}),
-    ...(d.kollegen && d.einladen ? { kollegen: abs(d.kollegen), einladen: abs(d.einladen) } : {}) };
+    ...(d.kollegen && d.einladen ? { kollegen: abs(d.kollegen), einladen: abs(d.einladen) } : {}), ...(d.runde ? { runde: abs(d.runde) } : {}) };
   return { plan, pdf: await bytes(plan.pdf) };
 }
 
