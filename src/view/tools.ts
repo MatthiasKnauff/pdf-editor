@@ -660,9 +660,10 @@ export class Tools {
     const x1 = Math.max(...line.map((w) => w.rect.x + w.rect.w)), y1 = Math.max(...line.map((w) => w.rect.y + w.rect.h));
     const pad = (y1 - y0) * 0.12;
     const cover = { x: x0 - pad, y: y0 - pad, w: x1 - x0 + 2 * pad, h: y1 - y0 + 2 * pad };
-    // Grundlinie etwa ein Fünftel über der Unterkante, Schrift so hoch wie die erkannten Buchstaben
-    const size = Math.round((y1 - y0) * 0.85 * 10) / 10;
-    this.openTextEditor(pv, p, undefined, { type: "text", pos: { x: x0, y: y0 + (y1 - y0) * 0.22 }, text: line.map((w) => w.text).join(" "), size, color: "#000000", angle: 0, font: "sans", cover });
+    // Schriftgröße und Grundlinie aus den Buchstaben (04.12.2026: vorher 85 % der Zeilenhöhe – die Kästen der Erkennung reichen nur
+    // von der Unterlänge bis zur Oberlänge, die Schrift stand dadurch rund 40 % zu klein im Eingabefeld)
+    const { size, grund } = ocrSchrift(line);
+    this.openTextEditor(pv, p, undefined, { type: "text", pos: { x: x0, y: grund }, text: line.map((w) => w.text).join(" "), size, color: "#000000", angle: 0, font: "sans", cover });
     return true;
   }
 
@@ -836,3 +837,17 @@ export function isTyping(e: Event) {
   return !!t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
 }
 
+
+/** Schriftgröße (Geviert) und Grundlinie einer erkannten Zeile aus den Kästen der Wörter: ein Kasten reicht von der Oberkante der
+ *  höchsten Buchstaben (Großbuchstaben, Ziffern, Oberlängen ≈ 0,72 Geviert; nur Kleinbuchstaben ≈ 0,52) bis zur Grundlinie bzw. zur
+ *  Unterlänge (g, j, p, q, y ≈ 0,21 darunter) – Maße einer üblichen serifenlosen Schrift. */
+export function ocrSchrift(line: { text: string; rect: Rect }[]): { size: number; grund: number } {
+  const L = line.map((w) => {
+    const oben = /[A-ZÄÖÜ0-9bdfhklt߀$%&()\[\]{}\/|!?]/.test(w.text) ? 0.72 : /[a-zäöüiß]/.test(w.text) ? 0.52 : 0.72;
+    const unten = /[gjpqyQ,;()]/.test(w.text) ? 0.21 : 0;
+    const em = w.rect.h / (oben + unten);
+    return { em, grund: w.rect.y + unten * em };
+  }).sort((a, b) => a.em - b.em);
+  const m = L[Math.floor(L.length / 2)]!;   // Mittelwert-Ausreißer (Satzzeichen, einzelne Buchstaben) zählen nicht
+  return { size: Math.round(m.em * 10) / 10, grund: m.grund };
+}

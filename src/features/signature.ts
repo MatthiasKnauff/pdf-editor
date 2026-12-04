@@ -63,6 +63,40 @@ function trim(canvas: HTMLCanvasElement): string | null {
   return out.toDataURL("image/png");
 }
 
+/** Hintergrund durchsichtig (Wunsch 04.12.2026): helles Papier eines Scans oder Fotos wird weggenommen, der Strich bleibt –
+ *  sehr hell = durchsichtig, darunter gleitend, dunkle Striche voll; danach leere Ränder ab. Schon Durchsichtiges ändert sich nicht. */
+export async function freistellen(dataUrl: string): Promise<string> {
+  const img = await new Promise<HTMLImageElement>((ok, nein) => {
+    const i = new Image();
+    i.onload = () => ok(i);
+    i.onerror = () => nein(new Error("Bild konnte nicht gelesen werden"));
+    i.src = dataUrl;
+  });
+  const c = document.createElement("canvas");
+  c.width = img.naturalWidth;
+  c.height = img.naturalHeight;
+  const g = c.getContext("2d")!;
+  g.drawImage(img, 0, 0);
+  const bild = g.getImageData(0, 0, c.width, c.height), d = bild.data;
+  // Papierhelligkeit: das hellste Zehntel der Pixel (ein grauer Scan ist nicht weiß)
+  const hell: number[] = [];
+  let durch = 0;
+  for (let i = 0; i < d.length; i += 4 * 7) {
+    if (d[i + 3]! < 250) durch++;
+    else hell.push(0.299 * d[i]! + 0.587 * d[i + 1]! + 0.114 * d[i + 2]!);
+  }
+  if (durch > (d.length / 28) * 0.05 || !hell.length) return dataUrl;   // hat schon einen durchsichtigen Grund (gezeichnet, PNG)
+  hell.sort((a, b) => a - b);
+  const papier = hell[Math.floor(hell.length * 0.9)] ?? 255, strich = Math.min(papier - 40, papier * 0.7);
+  for (let i = 0; i < d.length; i += 4) {
+    const l = 0.299 * d[i]! + 0.587 * d[i + 1]! + 0.114 * d[i + 2]!;
+    const a = l >= papier - 12 ? 0 : l <= strich ? 1 : (papier - 12 - l) / (papier - 12 - strich);
+    d[i + 3] = Math.round(d[i + 3]! * a);
+  }
+  g.putImageData(bild, 0, 0);
+  return trim(c) ?? dataUrl;
+}
+
 export async function chooseSignature(): Promise<ImageData_ | null> {
   const list = saved();
   let result: string | null = null;
@@ -131,7 +165,9 @@ export async function chooseSignature(): Promise<ImageData_ | null> {
     if (!path) return;
     const bytes = await readFile(path);
     const mime = path.toLowerCase().endsWith(".png") ? "image/png" : "image/jpeg";
-    close?.(dataUrlFromBytes(bytes, mime));
+    const frei = await freistellen(dataUrlFromBytes(bytes, mime));
+    if (remember.checked && !list.includes(frei)) store([frei, ...list]);
+    close?.(frei);
   };
 
   const body = el(
@@ -162,7 +198,7 @@ export async function chooseSignature(): Promise<ImageData_ | null> {
     }
     if (remember.checked && !list.includes(result)) store([result, ...list]);
   } else {
-    result = v;
+    result = v ? await freistellen(v) : null;   // auch früher gemerkte mit weißem Grund
   }
   return result ? imageSize(result) : null;
 }

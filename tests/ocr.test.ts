@@ -34,3 +34,17 @@ describe("Texterkennung", () => {
     expect(stufe(w("OG", 0, 0, 90))).toBeNull();
   });
 });
+
+describe("Schrift beim Ändern erkannter Zeilen (04.12.2026)", () => {
+  it("Größe aus den Wortkästen: Oberlängen und Unterlängen zählen", async () => {
+    const { ocrSchrift } = await import("../src/view/tools");
+    // 20 pt Arial: Wort mit Großbuchstaben 0,72 × 20 = 14,4 hoch, mit Unterlänge 0,93 × 20 = 18,6 hoch und 4,2 tiefer
+    const s = ocrSchrift([
+      { text: "Gesellschaft", rect: { x: 0, y: 100, w: 80, h: 14.4 } },
+      { text: "Architektur", rect: { x: 90, y: 100, w: 70, h: 14.4 } },
+      { text: "gmbH", rect: { x: 170, y: 95.8, w: 40, h: 18.6 } },
+    ]);
+    expect(s.size).toBeCloseTo(20, 0);
+    expect(s.grund).toBeCloseTo(100, 0);
+  });
+});

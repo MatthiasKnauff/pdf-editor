@@ -198,3 +198,17 @@ fn schriftgroesse_mit_textmatrix() {
     assert!((groesse("Normal") - 12.0).abs() < 0.1, "normal: {}", groesse("Normal"));
     assert!((groesse("Futterlager") - 12.0).abs() < 0.1, "über die Matrix: {}", groesse("Futterlager"));
 }
+
+#[test]
+fn schriftgroesse_mit_seitenmatrix() {
+    // Größe auch über die Seitenmatrix (cm) – sonst stand im Eingabefeld zu kleiner Text (04.12.2026, Formular aus Word)
+    let e = engine();
+    let bytes = fixture("ctmschrift.pdf");
+    let info = e.run_blocking(move |en| en.open(bytes, None)).unwrap();
+    let doc = info.doc;
+    let runs = e.run_blocking(move |en| en.text(doc, 0)).unwrap();
+    let groesse = |t: &str| runs.iter().find(|r| r.text == t).map(|r| r.size).unwrap_or(-1.0);
+    for t in ["Normal", "Verkleinert", "Beides"] {
+        assert!((groesse(t) - 12.0).abs() < 0.1, "{t}: {}", groesse(t));
+    }
+}
