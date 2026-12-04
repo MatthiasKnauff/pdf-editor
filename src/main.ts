@@ -821,7 +821,7 @@ async function projektWaehlen(liste: Projekt[], vor: string): Promise<string | n
   zeichnen();
   const ok = await modal({
     title: "Datei zum Einladen teilen",
-    body: el("div", {}, el("p", {}, `„${session.name}“ wird im Projekt abgelegt (Ordner „Skizzen“), damit alle Eingeladenen dieselbe Datei sehen.`), such, box),
+    body: el("div", {}, el("p", {}, `„${session.name}“ wird im Bauportal beim gewählten Projekt geteilt, damit alle Eingeladenen dieselbe Datei sehen.`), such, box),
     buttons: [{ label: "Abbrechen", value: false }, { label: "Teilen und einladen", value: true, primary: true }],
     cancelValue: false,
     validate: () => (wahl ? true : (toast("Bitte ein Projekt wählen", "info"), false)),
