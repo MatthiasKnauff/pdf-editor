@@ -33,7 +33,7 @@ input, select, textarea { font: inherit; color: inherit; }
 .main { flex: 1; display: flex; min-height: 0; }
 
 /* ---------- Menüband ---------- */
-.ribbon { background: var(--ribbon); border-bottom: 1px solid var(--line); user-select: none; }
+.ribbon { background: var(--ribbon); border-bottom: 1px solid var(--line); -webkit-user-select: none; user-select: none; }
 .ribbon-tabs { display: flex; align-items: flex-end; gap: 2px; padding: 6px 10px 0; background: #fff; border-bottom: 1px solid var(--line); }
 .ribbon-tab { border: 0; background: transparent; padding: 6px 14px 7px; border-radius: 6px 6px 0 0; cursor: pointer; color: #444; position: relative; }
 .ribbon-tab:hover { background: #f0f0f0; }
@@ -104,7 +104,7 @@ input, select, textarea { font: inherit; color: inherit; }
 .textLayer span { position: absolute; left: 0; top: 0; color: transparent; white-space: pre; cursor: text; transform-origin: 0 0; user-select: text; }
 .textLayer ::selection { background: rgba(43,111,214,.28); color: transparent; }
 .viewer:not([data-tool="select"]):not([data-tool="textedit"]) .textLayer { display: none; }
-.viewer[data-tool="textedit"] .textLayer span { user-select: none; }
+.viewer[data-tool="textedit"] .textLayer span { -webkit-user-select: none; user-select: none; }
 .viewer[data-tool="textedit"] .textLayer span:hover { background: rgba(43,111,214,.12); outline: 1px solid rgba(43,111,214,.6); }
 
 /* Formularfelder */
@@ -208,7 +208,7 @@ input, select, textarea { font: inherit; color: inherit; }
 .print-info { font-size: 12px; text-align: center; }
 /* Register für mehrere Dokumente */
 .doc-tabs { display: flex; align-items: flex-end; gap: 2px; padding: 5px 8px 0; background: #ececec; border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; flex-shrink: 0; }
-.doc-tab { display: flex; align-items: center; gap: 6px; max-width: 240px; padding: 6px 6px 6px 12px; background: #e0e0e0; border: 1px solid #d2d2d2; border-bottom: 0; border-radius: 7px 7px 0 0; cursor: pointer; user-select: none; white-space: nowrap; }
+.doc-tab { display: flex; align-items: center; gap: 6px; max-width: 240px; padding: 6px 6px 6px 12px; background: #e0e0e0; border: 1px solid #d2d2d2; border-bottom: 0; border-radius: 7px 7px 0 0; cursor: pointer; -webkit-user-select: none; user-select: none; white-space: nowrap; }
 .doc-tab:hover { background: #ebebeb; }
 .doc-tab.active { background: #fff; border-color: var(--line); position: relative; top: 1px; padding-bottom: 7px; }
 .doc-tab-name { overflow: hidden; text-overflow: ellipsis; }
@@ -323,7 +323,7 @@ kbd { background: #f3f3f3; border: 1px solid #d0d0d0; border-bottom-width: 2px; 
 .link-btn { border: 0; background: none; color: var(--accent-text); cursor: pointer; padding: 0; font-size: 12px; }
 .pruefzahl { font-size: 26px; font-weight: 700; letter-spacing: .08em; color: var(--accent-text); padding: 4px 0 8px; }
 .portal-tree { font-size: 12.5px; }
-.pt-row { user-select: none; display: flex; align-items: center; gap: 5px; padding: 3px 4px; border-radius: 4px; cursor: default; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pt-row { -webkit-user-select: none; user-select: none; display: flex; align-items: center; gap: 5px; padding: 3px 4px; border-radius: 4px; cursor: default; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pt-row:hover { background: #eef3fb; }
 .pt-row.dir { cursor: pointer; }
 .pt-row.pdf { cursor: pointer; }
@@ -332,6 +332,12 @@ kbd { background: #f3f3f3; border: 1px solid #d0d0d0; border-bottom-width: 2px; 
 .pt-row span { overflow: hidden; text-overflow: ellipsis; }
 .pt-kids { padding-left: 14px; }
 .pt-kids.hidden { display: none; }
+.pt-section { -webkit-user-select: none; user-select: none; display: flex; align-items: center; gap: 4px; margin-top: 8px; padding: 3px 2px; font-weight: 600; font-size: 12px; color: #3a4a5c; border-bottom: 1px solid #e3e7ee; cursor: pointer; }
+.pt-section .icon { transition: transform .12s; }
+.pt-section.open .icon { transform: rotate(90deg); }
+.pt-section-kids { padding-top: 2px; }
+.pt-section-kids.hidden { display: none; }
+.pt-row .pt-nr { flex: none; font-variant-numeric: tabular-nums; color: #1c5d99; }
 /* Hinweisfenster: Einladung zum Skizzieren */
 .portal-invites { position: fixed; right: 16px; bottom: 40px; display: flex; flex-direction: column; gap: 8px; z-index: 60; }
 .portal-invite { width: 300px; background: #fff; border: 1px solid #c9d6ea; border-left: 4px solid #0e8a7e; border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.15); padding: 10px 12px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }

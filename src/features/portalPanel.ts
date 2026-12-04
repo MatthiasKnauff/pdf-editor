@@ -13,6 +13,8 @@ import { icon } from "../ui/icons";
 interface Projekt { id: string; nummer: string; name: string; archiviert: boolean }
 interface Eintrag { name: string; ordner: boolean; groesse: number; geaendert: string }
 interface Einladung { id: string; projekt: string; pfad: string; name: string; von: string; zeit: string }
+interface Stand { index: string; pfad: string; geaendert: string }
+interface Plan { nr: string; titel: string; gewerk: string; staende: Stand[] }
 
 const base = () => settings().portalUrl.replace(/\/+$/, "");
 const token = () => settings().portalToken;
@@ -126,13 +128,57 @@ export class PortalPanel {
     select.value = this.projekte.some((p) => p.id === settings().portalProjekt) ? settings().portalProjekt : "";
     const show = () => {
       tree.replaceChildren();
-      if (select.value) void this.folder(select.value, "", tree);
+      if (select.value) void this.plans(select.value, tree);
     };
     select.onchange = () => {
       saveSettings({ portalProjekt: select.value });
       show();
     };
     show();
+  }
+
+  /** Erst der neueste Stand jedes Plans, dann ältere Stände, dann alle Dateien des Projektordners */
+  private async plans(projekt: string, host: HTMLElement) {
+    const wait = el("div", { class: "side-hint" }, "Wird geladen …");
+    host.append(wait);
+    let plaene: Plan[] = [];
+    let fehler = "";
+    try {
+      plaene = (await json<{ plaene: Plan[] }>("GET", `${base()}/pdfeditor/konto/plaene?projekt=${encodeURIComponent(projekt)}`, undefined, token())).plaene;
+    } catch (e) {
+      if (this.lost(e)) return;
+      fehler = e instanceof Error ? e.message : String(e);
+    }
+    wait.remove();
+    const stand = (p: Plan, s: Stand) => {
+      const nr = [p.nr, s.index ? `Index ${s.index}` : ""].filter(Boolean).join(" · ");
+      const row = el("div", { class: "pt-row pdf", title: s.pfad }, icon("fileText", 14), el("span", { class: "pt-nr" }, nr), el("span", {}, p.titel || ""));
+      row.ondblclick = () => void this.openPlan(projekt, s.pfad);
+      return row;
+    };
+    const aktuell = this.section(host, `Aktuelle Pläne (${plaene.length})`, true);
+    if (fehler) aktuell.append(el("div", { class: "side-hint" }, fehler));
+    else if (!plaene.length) aktuell.append(el("div", { class: "side-hint" }, "Keine Pläne im Projektordner"));
+    for (const p of plaene) aktuell.append(stand(p, p.staende[0]!));
+    const alt = plaene.flatMap((p) => p.staende.slice(1).map((s) => stand(p, s)));
+    if (alt.length) this.section(host, `Ältere Stände (${alt.length})`, false).append(...alt);
+    this.section(host, "Alle Dateien", false, (kids) => void this.folder(projekt, "", kids));
+  }
+
+  /** Abschnitt mit Kopfzeile zum Auf- und Zuklappen; der Inhalt kann beim ersten Aufklappen geladen werden */
+  private section(host: HTMLElement, titel: string, offen: boolean, laden?: (kids: HTMLElement) => void) {
+    const kopf = el("div", { class: "pt-section" + (offen ? " open" : "") }, icon("chevronRight", 12), el("span", {}, titel));
+    const kids = el("div", { class: "pt-section-kids" + (offen ? "" : " hidden") });
+    host.append(kopf, kids);
+    let geladen = offen;
+    if (offen && laden) laden(kids);
+    kopf.onclick = () => {
+      kids.classList.toggle("hidden");
+      kopf.classList.toggle("open", !kids.classList.contains("hidden"));
+      if (!geladen && laden) laden(kids);
+      geladen = true;
+    };
+    return kids;
   }
 
   /** Inhalt eines Ordners als Liste; Ordner klappen auf, PDFs öffnen sich mit Doppelklick, andere Dateien grau */
