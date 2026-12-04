@@ -2,6 +2,7 @@
 
 import type { Session } from "../core/session";
 import type { Annot, FontFamily, Pt, Rect } from "../core/types";
+import { ocrSchrift } from "../features/ocrtext";
 import { annotBounds, dist, hasRect, hitTest, isLocked, moveAnnot, normRect, scaleFromCalibration, uid } from "../core/geometry";
 import type { PageView, Viewer } from "./viewer";
 import { FONT_CSS } from "./annotRender";
@@ -835,19 +836,4 @@ function snap(a: Pt, b: Pt): Pt {
 export function isTyping(e: Event) {
   const t = e.target as HTMLElement | null;
   return !!t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
-}
-
-
-/** Schriftgröße (Geviert) und Grundlinie einer erkannten Zeile aus den Kästen der Wörter: ein Kasten reicht von der Oberkante der
- *  höchsten Buchstaben (Großbuchstaben, Ziffern, Oberlängen ≈ 0,72 Geviert; nur Kleinbuchstaben ≈ 0,52) bis zur Grundlinie bzw. zur
- *  Unterlänge (g, j, p, q, y ≈ 0,21 darunter) – Maße einer üblichen serifenlosen Schrift. */
-export function ocrSchrift(line: { text: string; rect: Rect }[]): { size: number; grund: number } {
-  const L = line.map((w) => {
-    const oben = /[A-ZÄÖÜ0-9bdfhklt߀$%&()\[\]{}\/|!?]/.test(w.text) ? 0.72 : /[a-zäöüiß]/.test(w.text) ? 0.52 : 0.72;
-    const unten = /[gjpqyQ,;()]/.test(w.text) ? 0.21 : 0;
-    const em = w.rect.h / (oben + unten);
-    return { em, grund: w.rect.y + unten * em };
-  }).sort((a, b) => a.em - b.em);
-  const m = L[Math.floor(L.length / 2)]!;   // Mittelwert-Ausreißer (Satzzeichen, einzelne Buchstaben) zählen nicht
-  return { size: Math.round(m.em * 10) / 10, grund: m.grund };
 }

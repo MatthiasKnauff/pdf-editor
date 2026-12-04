@@ -5,7 +5,9 @@ import type { PageRef, Pt, Rect } from "../core/types";
 import type { PageViewport } from "../core/viewport";
 import type { TextRun } from "../core/engine";
 import { renderAnnotLayer } from "./annotRender";
-import { buildTextLayer } from "./textLayer";
+import { buildTextLayer, ocrRuns } from "./textLayer";
+/** Stand des erkannten Texts einer Seite: Zahl der Wörter und Zeichen (ändert sich bei neuer Erkennung und beim Berichtigen) */
+const ocrStand = (w: { text: string }[]) => `${w.length}:${w.reduce((n, x) => n + x.text.length * 31 + x.text.charCodeAt(0), 0)}`;
 import { buildFormLayer, syncFormLayer } from "./formLayer";
 
 const TILE = 512; // Kachelgröße in CSS-Pixeln
@@ -26,6 +28,7 @@ export interface PageView {
   textBuilt: number; // Zoom-Generation der Textebene
   formBuilt: number;
   runs?: TextRun[];
+  ocrN?: string; // Stand des erkannten Texts in der Textebene
 }
 
 export interface ViewerHooks {
@@ -275,7 +278,11 @@ export class Viewer {
         pv.textBuilt = this.gen;
         this.session.text(pv.ref).then((runs) => {
           pv.runs = runs;
-          if (pv.textBuilt === this.gen) buildTextLayer(pv.textEl, runs, pv.vp);
+          // dazu der erkannte Text (Texterkennung) – am Stück markierbar wie gewöhnlicher Text
+          // (nur, wo die Seite selbst kaum Text hat – sonst stünde alles doppelt in der Auswahl)
+          const ocr = runs.reduce((n, r) => n + r.text.trim().length, 0) < 20 ? this.ocrWorte(pv.ref.id) : [];
+          pv.ocrN = ocrStand(ocr);
+          if (pv.textBuilt === this.gen) buildTextLayer(pv.textEl, ocr.length ? [...runs, ...ocrRuns(ocr)] : runs, pv.vp);
         });
       }
       if (pv.formBuilt !== this.gen) {
@@ -357,10 +364,16 @@ export class Viewer {
     this.schedule();
   }
 
+  private ocrWorte(pageId: string) {
+    return this.session.annotsOf(pageId).flatMap((a) => (a.type === "ocr" ? a.words : []));
+  }
+
   /** Anmerkungsebene einer Seite neu zeichnen */
   redrawAnnots(pageId?: string) {
     for (const pv of this.pages) {
       if (pageId && pv.ref.id !== pageId) continue;
+      // Texterkennung neu gelaufen oder Wort berichtigt: Textebene neu
+      if (pv.textBuilt >= 0 && ocrStand(this.ocrWorte(pv.ref.id)) !== (pv.ocrN ?? "")) { pv.textBuilt = -1; this.schedule(); }
       renderAnnotLayer(pv.svg, this.session.annotsOf(pv.ref.id), pv.vp, {
         scale: this.session.state.scales[pv.ref.id],
         ...this.hooks.overlay(pv.ref.id),

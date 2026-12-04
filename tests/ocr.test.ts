@@ -18,7 +18,8 @@ describe("Texterkennung", () => {
   });
 
   it("ordnet Wörter zu Zeilen", () => {
-    expect(zeilen([w("Welt", 40, 11), w("Zeile", 0, 30), w("Hallo", 0, 10)])).toEqual(["Hallo Welt", "Zeile"]);
+    // PDF-Raum: y wächst nach oben – „Zeile“ (y 30) steht über „Hallo Welt“ (y 10)
+    expect(zeilen([w("Welt", 40, 11), w("Zeile", 0, 30), w("Hallo", 0, 10)])).toEqual(["Zeile", "Hallo Welt"]);
   });
 
   it("markiert unsichere Wörter", () => {
@@ -37,7 +38,7 @@ describe("Texterkennung", () => {
 
 describe("Schrift beim Ändern erkannter Zeilen (04.12.2026)", () => {
   it("Größe aus den Wortkästen: Oberlängen und Unterlängen zählen", async () => {
-    const { ocrSchrift } = await import("../src/view/tools");
+    const { ocrSchrift } = await import("../src/features/ocrtext");
     // 20 pt Arial: Wort mit Großbuchstaben 0,72 × 20 = 14,4 hoch, mit Unterlänge 0,93 × 20 = 18,6 hoch und 4,2 tiefer
     const s = ocrSchrift([
       { text: "Gesellschaft", rect: { x: 0, y: 100, w: 80, h: 14.4 } },

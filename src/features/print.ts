@@ -10,6 +10,8 @@ import { unprotectPdf } from "../core/engine";
 import { parseRange } from "../core/pages";
 import { normRect } from "../core/geometry";
 import { el, modal, progress, toast } from "../ui/dialog";
+import { STUFEN, pixelPdf, vektorPdf, type Stufe } from "./pdfausgabe";
+import { baseName, pickSavePath, writeFile } from "../core/io";
 
 interface Printer {
   name: string;
@@ -31,8 +33,12 @@ type Scale = "fit" | "actual" | "shrink";
 type Orient = "auto" | "portrait" | "landscape";
 const PREFS = "pdfeditor.print";
 
+const ALS_PDF = "*pdf*";
 interface Prefs {
   printer?: string;
+  pdfArt?: "vektor" | "pixel";
+  stufe?: Stufe;
+  maxMb?: number;
   scale: Scale;
   orient: Orient;
   annots: boolean;
@@ -83,9 +89,12 @@ export async function printDocument(ctx: PrintContext) {
 
   // ---- Bedienelemente ----
   const printerSel = el("select", {}) as HTMLSelectElement;
+  // als PDF-Datei speichern (Wunsch 04.12.2026): Vektor wie das Original oder Pixel in drei Stufen, wahlweise mit Höchstgröße
+  printerSel.append(el("option", { value: ALS_PDF }, "Als PDF-Datei speichern"));
   for (const p of printers) printerSel.append(el("option", { value: p.name }, p.name + (p.default ? " (Standard)" : "")));
   const preferred = printers.find((p) => p.name === prefs.printer) ?? printers.find((p) => p.default) ?? printers[0];
-  if (preferred) printerSel.value = preferred.name;
+  if (prefs.printer === ALS_PDF) printerSel.value = ALS_PDF;
+  else if (preferred) printerSel.value = preferred.name;
   const propsBtn = el("button", { class: "btn small", type: "button" }, "Eigenschaften …");
   const paperSel = el("select", {}) as HTMLSelectElement;
   const orientSel = el("select", {}, el("option", { value: "auto", title: "Hoch oder quer, je nach Seite" }, "Automatisch"), el("option", { value: "portrait" }, "Hochformat"), el("option", { value: "landscape" }, "Querformat")) as HTMLSelectElement;
@@ -125,6 +134,12 @@ export async function printDocument(ctx: PrintContext) {
   const gray = el("input", { type: "checkbox" }) as HTMLInputElement;
   gray.checked = prefs.gray;
   const error = el("div", { class: "print-error" });
+  const pdfArt = el("div", { class: "opts" }, radio("pdfart", "vektor", "Vektor – wie das Original (scharf, durchsuchbar)", prefs.pdfArt !== "pixel"), radio("pdfart", "pixel", "Pixel – jede Seite als Bild"));
+  const stufen = el("div", { class: "opts" }, ...STUFEN.map((x) => radio("stufe", x.wert, `${x.titel} · ${x.dpi} dpi`, (prefs.stufe ?? "mittel") === x.wert)));
+  const maxMb = el("input", { type: "number", min: "0.5", step: "0.5", placeholder: "ohne", class: "num", value: prefs.maxMb ? String(prefs.maxMb) : "" }) as HTMLInputElement;
+  const istPdf = () => printerSel.value === ALS_PDF;
+  const pixel = () => (pdfArt.querySelector('input[name="pdfart"]:checked') as HTMLInputElement).value === "pixel";
+  const stufe = () => (stufen.querySelector('input[name="stufe"]:checked') as HTMLInputElement).value as Stufe;
 
   // ---- Vorschau ----
   const canvas = el("canvas", { class: "print-preview" }) as HTMLCanvasElement;
@@ -151,11 +166,13 @@ export async function printDocument(ctx: PrintContext) {
   const loadPrinter = async () => {
     paperSel.replaceChildren();
     printerInfo = null;
-    if (!printerSel.value) {
+    if (!printerSel.value || istPdf()) {
+      sichtbarkeit();
       paperSel.append(el("option", { value: "0" }, "A4"));
       void drawPreview();
       return;
     }
+    sichtbarkeit();
     try {
       printerInfo = await invoke<PrinterInfo>("print_info", { printer: printerSel.value });
       const cur = printerInfo.papers.find((p) => p.id === printerInfo!.paper);
@@ -302,16 +319,27 @@ export async function printDocument(ctx: PrintContext) {
   };
 
   const row = (label: string, ...c: (Node | string)[]) => el("div", { class: "prow" }, el("span", { class: "plabel" }, label), el("div", { class: "pctl" }, ...c));
+  const zPapier = row("Papier", paperSel, orientSel), zKopien = row("Kopien", copies, el("label", { class: "opt" }, collate, " sortieren")), zGroesse = row("Größe", scaleOpts);
+  const zArt = row("PDF als", pdfArt), zStufe = row("Bildgröße", stufen, el("label", { class: "opt" }, "höchstens ", maxMb, " MB"));
+  function sichtbarkeit() {
+    for (const z of [zPapier, zKopien, zGroesse, propsBtn]) z.hidden = istPdf();
+    zArt.hidden = !istPdf();
+    zStufe.hidden = !istPdf() || !pixel();
+    const k = body.closest(".dlg")?.querySelector<HTMLButtonElement>(".dlg-foot .btn.primary");
+    if (k) k.textContent = istPdf() ? "Speichern …" : "Drucken";
+  }
+  pdfArt.addEventListener("change", sichtbarkeit);
   const left = el(
     "div",
     { class: "print-left" },
-    printers.length
-      ? row("Drucker", printerSel, propsBtn)
-      : el("div", { class: "print-error" }, "Kein Drucker gefunden. Bitte in Windows einen Drucker einrichten."),
-    row("Papier", paperSel, orientSel),
-    row("Kopien", copies, el("label", { class: "opt" }, collate, " sortieren")),
+    row("Drucker", printerSel, propsBtn),
+    ...(printers.length ? [] : [el("div", { class: "print-error" }, "Kein Drucker gefunden – zum Drucken bitte in Windows einen Drucker einrichten. Als PDF-Datei speichern geht.")]),
+    zPapier,
+    zKopien,
+    zArt,
+    zStufe,
     row("Seiten", pageOpts),
-    row("Größe", scaleOpts),
+    zGroesse,
     row("", el("label", { class: "opt" }, annots, " Kommentare, Stempel und Unterschriften drucken"), el("label", { class: "opt" }, gray, " Graustufen")),
     error,
   );
@@ -332,6 +360,7 @@ export async function printDocument(ctx: PrintContext) {
     validate: () => {
       const list = selectedPages();
       if (!printerSel.value) error.textContent = "Kein Drucker ausgewählt.";
+      else if (istPdf() && maxMb.value && !(Number(maxMb.value) >= 0.5)) error.textContent = "Höchstgröße: mindestens 0,5 MB – oder leer lassen.";
       else if (!list?.length) error.textContent = "Bitte einen gültigen Seitenbereich angeben, z. B. 1-3, 5";
       else return true;
       return false;
@@ -340,6 +369,7 @@ export async function printDocument(ctx: PrintContext) {
   if (!ok) return;
 
   const list = selectedPages()!;
+  if (istPdf()) return void alsPdfSpeichern(list);
   const job = {
     printer: printerSel.value,
     title: session.name || "PDF",
@@ -352,20 +382,50 @@ export async function printDocument(ctx: PrintContext) {
     gray: gray.checked,
   };
   try {
-    localStorage.setItem(PREFS, JSON.stringify({ printer: job.printer, scale: job.scale, orient: job.orientation, annots: annots.checked, gray: job.gray }));
+    localStorage.setItem(PREFS, JSON.stringify({ ...loadPrefs(), printer: job.printer, scale: job.scale, orient: job.orientation, annots: annots.checked, gray: job.gray }));
   } catch {
     /* egal */
   }
 
-  const prog = progress("Drucken", false);
-  prog.set(0, 2, "Druckdaten werden erstellt …");
-  try {
-    // schreibgeschützte Dokumente unverändert drucken (nur für den Druck entschlüsselt, nichts wird gespeichert)
+  async function druckBytes(): Promise<Uint8Array> {
+    // schreibgeschützte Dokumente unverändert (nur für den Druck entschlüsselt, nichts wird gespeichert)
     let bytes = session.readOnly
       ? await unprotectPdf(session.sources[0].bytes, session.openPassword)
       : await exportPdf(await session.exportSources({ forPrint: true }), session.state, { skipAnnots: !annots.checked });
     const cr = cutPdf();
     if (viewMode() && ctx.visible && cr) bytes = await cropPage(bytes, ctx.visible.index, cr);
+    return bytes;
+  }
+  async function alsPdfSpeichern(seiten: number[]) {
+    const mb = Number(maxMb.value) || undefined;
+    try {
+      localStorage.setItem(PREFS, JSON.stringify({ ...loadPrefs(), printer: ALS_PDF, annots: annots.checked, gray: gray.checked, pdfArt: pixel() ? "pixel" : "vektor", stufe: stufe(), maxMb: mb }));
+    } catch {
+      /* egal */
+    }
+    const ziel = await pickSavePath(`${(session.name || "Dokument").replace(/\.pdf$/i, "")}${pixel() ? " (Bild)" : ""}.pdf`);
+    if (!ziel) return;
+    const prog = progress("Als PDF speichern", false);
+    try {
+      prog.set(0, seiten.length + 1, "Druckdaten werden erstellt …");
+      const bytes = await druckBytes();
+      let pdf: Uint8Array, dpi = 0;
+      if (pixel()) ({ pdf, dpi } = await pixelPdf(bytes, seiten, { stufe: stufe(), maxMb: mb, grau: gray.checked, fortschritt: (n, von) => prog.set(n + 1, von + 1, `Seite ${n + 1} von ${von} wird gezeichnet …`) }));
+      else pdf = await vektorPdf(bytes, seiten);
+      await writeFile(ziel, pdf);
+      prog.close();
+      const groesse = `${(pdf.length / 1024 / 1024).toLocaleString("de-DE", { maximumFractionDigits: 1 })} MB`;
+      toast(`Gespeichert: ${baseName(ziel)} (${groesse}${pixel() ? `, ${dpi} dpi` : ""})${mb && pdf.length > mb * 1024 * 1024 ? ` – kleiner ging es bei ${seiten.length} Seite(n) nicht` : ""}`, "ok", 5000);
+    } catch (e) {
+      prog.close();
+      toast("Speichern fehlgeschlagen: " + (e instanceof ExportError ? e.message : String(e)), "error");
+    }
+  }
+
+  const prog = progress("Drucken", false);
+  prog.set(0, 2, "Druckdaten werden erstellt …");
+  try {
+    const bytes = await druckBytes();
     prog.set(1, 2, `${list.length} Seite(n) werden an „${job.printer}“ gesendet …`);
     await invoke("print_run", bytes, { headers: { job: encodeURIComponent(JSON.stringify(job)) } });
     prog.close();

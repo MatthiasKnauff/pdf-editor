@@ -2,6 +2,8 @@
 
 import type { TextRun } from "../core/engine";
 import type { PageViewport } from "../core/viewport";
+import type { OcrWord } from "../core/types";
+import { ocrSchrift, zeilenLage } from "../features/ocrtext";
 
 let measureCtx: CanvasRenderingContext2D | null = null;
 
@@ -41,4 +43,22 @@ export function buildTextLayer(el: HTMLDivElement, runs: TextRun[], vp: PageView
     frag.append(span);
   });
   el.replaceChildren(frag);
+}
+
+/** Erkannter Text (Texterkennung) als Zeilen in der Textebene (Wunsch 04.12.2026): so lässt er sich wie gewöhnlicher Text über viele
+ *  Zeilen am Stück markieren und kopieren – je Zeile ein Stück, von oben nach unten, die Zeichen über die Kästen der Wörter verteilt. */
+export function ocrRuns(words: OcrWord[]): TextRun[] {
+  return zeilenLage(words).map((line) => {
+    const { size, grund } = ocrSchrift(line);
+    const xs: [number, number][] = [];
+    line.forEach((w, i) => {
+      const n = Math.max(1, [...w.text].length), b = w.rect.w / n;
+      for (let k = 0; k < n; k++) xs.push([w.rect.x + k * b, w.rect.x + (k + 1) * b]);
+      const nach = line[i + 1];
+      if (nach) xs.push([w.rect.x + w.rect.w, nach.rect.x]);   // Leerzeichen bis zum nächsten Wort
+    });
+    const x0 = Math.min(...line.map((w) => w.rect.x)), y0 = Math.min(...line.map((w) => w.rect.y));
+    const x1 = Math.max(...line.map((w) => w.rect.x + w.rect.w)), y1 = Math.max(...line.map((w) => w.rect.y + w.rect.h));
+    return { text: line.map((w) => w.text).join(" "), bbox: [x0, y0, x1, y1], origin: [x0, grund], xs, size, font: "", bold: false, serif: false, mono: false, angle: 0, start: -1, count: 0 };
+  });
 }

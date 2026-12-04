@@ -385,3 +385,6 @@ button.runde-link.kopier { flex: 1; text-align: left; background: #f4f6f9; borde
 .runde-dauer { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: #6b7480; }
 .runde-chip { font: inherit; border: 1px solid #c5ccd6; background: #fff; border-radius: 8px; padding: 1px 7px; cursor: pointer; }
 .runde-chip.sel { background: #e7f0ff; border-color: #2b6fd6; color: #1c4f9c; }
+
+/* Druckfenster: Zeilen, die nur zum Drucker bzw. nur zur PDF-Datei gehören */
+.print-dlg [hidden] { display: none !important; }
