@@ -346,3 +346,4 @@ kbd { background: #f3f3f3; border: 1px solid #d0d0d0; border-bottom-width: 2px; 
 .cmp-pick-list { min-width: 460px; max-height: 60vh; overflow-y: auto; }
 .cmp-pick-list .pt-section { cursor: default; }
 .pt-row.cmp-pick.sel { background: #d6e6fa; }
+.ribbon .group[hidden], .ribbon .rb[hidden] { display: none; }

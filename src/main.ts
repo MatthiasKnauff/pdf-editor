@@ -12,7 +12,7 @@ import type { Annot, DocState, PageRef, Rect } from "./core/types";
 import { showMenu } from "./ui/menu";
 import { Sidebar } from "./view/sidebar";
 import { checkForUpdates as checkUpdates } from "./features/updates";
-import { PortalSync, isPortalLink, loadPlan } from "./features/bauportal";
+import { PortalSync, einladen, isPortalLink, loadPlan } from "./features/bauportal";
 import { PortalPanel, planLink, planPdf } from "./features/portalPanel";
 import { waehleQuellen } from "./features/quelle";
 import { askRestore, backup, discardBackup, findBackups, loadBackup } from "./features/recovery";
@@ -346,7 +346,7 @@ function fillStamps() {
   stampSel.value = allStamps().some(([t]) => t === tools.props.stamp.text) ? tools.props.stamp.text : "*";
 }
 fillStamps();
-onSettings(() => fillStamps());
+onSettings(() => (fillStamps(), refreshUi()));
 stampSel.onchange = async () => {
   const v = stampSel.value;
   if (v === "*") {
@@ -434,6 +434,9 @@ const tabs: RibbonTab[] = [
         { id: "cloud", label: "Wolke", icon: "cloud", title: "Änderungswolke", run: T("cloud") },
         { id: "check", label: "Haken", icon: "check", run: T("check") },
         { id: "cross", label: "Kreuz", icon: "cross", run: T("cross") },
+      ] },
+      { label: "Bauportal", items: [
+        { id: "invite", label: "Einladen", icon: "portal", big: true, title: "Kolleg:innen zum Mitskizzieren auf diesem Plan einladen (bei Plänen aus dem Bauportal)", run: () => void (cur.portal && einladen(cur.portal.plan)) },
       ] },
       { label: "Einfügen", items: [
         { id: "stamp", label: "Stempel", icon: "stamp", big: true, run: T("stamp") },
@@ -572,6 +575,9 @@ function refreshUi() {
   ribbon.setActive("formHl", showFormFields);
   ribbon.setEnabled("undo", session.canUndo);
   ribbon.setEnabled("redo", session.canRedo);
+  // nur mit dem Bauportal nutzbar: erst sichtbar, wenn verbunden oder ein Plan aus dem Bauportal offen ist
+  ribbon.setVisible("invite", !!settings().portalToken || docs.some((d) => d.portal));
+  ribbon.setEnabled("invite", !!cur.portal?.plan.einladen);
   (colorBox as any).render?.();
   for (const b of [widthBox, fillBox, sizeBox, fontBox]) (b.querySelector("select") as any)?.sync?.();
   updateStatus();

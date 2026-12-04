@@ -81,6 +81,15 @@ export class Ribbon {
     for (const b of this.buttons.get(id) ?? []) b.classList.toggle("on", on);
   }
 
+  /** Knopf ein-/ausblenden; eine Gruppe ohne sichtbare Knöpfe verschwindet mit */
+  setVisible(id: string, on: boolean) {
+    for (const b of this.buttons.get(id) ?? []) {
+      b.hidden = !on;
+      const g = b.closest<HTMLElement>(".group");
+      if (g) g.hidden = ![...g.querySelectorAll<HTMLButtonElement>(".rb")].some((x) => !x.hidden);
+    }
+  }
+
   setEnabled(id: string, on: boolean) {
     for (const b of this.buttons.get(id) ?? []) b.disabled = !on;
   }

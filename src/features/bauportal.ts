@@ -8,6 +8,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Session } from "../core/session";
 import type { Annot, DocState, PageRef } from "../core/types";
 import { isLocked } from "../core/geometry";
+import { alertBox, el, modal, toast } from "../ui/dialog";
 import { anchorOf, annotOf, pageOfAnchor, strokeFrame, strokeKey, strokeOf, syncable, type RemoteStroke } from "../core/portal";
 
 export interface Plan {
@@ -18,6 +19,9 @@ export interface Plan {
   striche: string;
   /** Adresse der Unterschriften-Bilder (+ Kennung) */
   bild?: string;
+  /** wen man einladen kann / Einladungen anlegen (fehlt z. B. im Partnerportal) */
+  kollegen?: string;
+  einladen?: string;
 }
 
 export const isPortalLink = (s: string) => s.trim().toLowerCase().startsWith("pdfeditor://");
@@ -65,8 +69,54 @@ export async function loadPlan(link: string): Promise<{ plan: Plan; pdf: Uint8Ar
   const d = await json<Partial<Plan>>("GET", at);
   if (!d.pdf || !d.striche) throw new Error("Unerwartete Antwort des Bauportals");
   const abs = (p: string) => new URL(p, at).href;
-  const plan: Plan = { name: d.name || "Plan.pdf", wer: d.wer ?? "", pdf: abs(d.pdf), striche: abs(d.striche), ...(d.bild ? { bild: abs(d.bild) } : {}) };
+  const plan: Plan = { name: d.name || "Plan.pdf", wer: d.wer ?? "", pdf: abs(d.pdf), striche: abs(d.striche), ...(d.bild ? { bild: abs(d.bild) } : {}),
+    ...(d.kollegen && d.einladen ? { kollegen: abs(d.kollegen), einladen: abs(d.einladen) } : {}) };
   return { plan, pdf: await bytes(plan.pdf) };
+}
+
+/** Kolleg:innen zum Mitskizzieren auf diesem Plan einladen – sie sehen den Hinweis im Bauportal (im Neuaufbau auch im verbundenen PDF-Editor) */
+export async function einladen(plan: Plan): Promise<void> {
+  if (!plan.kollegen || !plan.einladen) return;
+  let leute: { id: string; name: string }[];
+  try {
+    leute = (await json<{ kollegen: { id: string; name: string }[] }>("GET", plan.kollegen)).kollegen;
+  } catch (e) {
+    return void alertBox("Einladen", e instanceof Error ? e.message : String(e));
+  }
+  const an = new Set<string>();
+  const such = el("input", { type: "search", class: "side-search", placeholder: "Name suchen …" }) as HTMLInputElement;
+  const liste = el("div", { class: "cmp-pick-list" });
+  const zeichne = () => {
+    const w = such.value.toLowerCase().split(/\s+/).filter(Boolean);
+    liste.replaceChildren(...leute.filter((k) => w.every((x) => k.name.toLowerCase().includes(x))).map((k) => {
+      const cb = el("input", { type: "checkbox" }) as HTMLInputElement;
+      cb.checked = an.has(k.id);
+      const row = el("label", { class: "pt-row cmp-pick" + (cb.checked ? " sel" : "") }, cb, el("span", {}, k.name));
+      cb.onchange = () => {
+        if (cb.checked) an.add(k.id);
+        else an.delete(k.id);
+        row.classList.toggle("sel", cb.checked);
+      };
+      return row;
+    }));
+    if (!liste.children.length) liste.append(el("div", { class: "side-hint" }, "Niemand gefunden"));
+  };
+  such.oninput = zeichne;
+  zeichne();
+  const ok = await modal({
+    title: `Zum Mitskizzieren einladen – ${plan.name}`,
+    body: el("div", {}, el("p", { class: "muted" }, "Die Eingeladenen sehen einen Hinweis im Bauportal und können gleich mitskizzieren."), such, liste),
+    buttons: [{ label: "Abbrechen", value: false }, { label: "Einladen", value: true, primary: true }],
+    cancelValue: false,
+    validate: (v) => !v || an.size > 0,
+  });
+  if (!ok) return;
+  try {
+    const r = await json<{ eingeladen: number }>("POST", plan.einladen, { an: [...an] });
+    toast(r.eingeladen === 1 ? "1 Person eingeladen" : `${r.eingeladen} Personen eingeladen`);
+  } catch (e) {
+    await alertBox("Einladen", e instanceof Error ? e.message : String(e));
+  }
 }
 
 export type SyncStatus = { ok: true; text: string } | { ok: false; text: string };
