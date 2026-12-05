@@ -399,3 +399,6 @@ button.runde-link.kopier { flex: 1; text-align: left; background: #f4f6f9; borde
 .group-zu > svg:last-child { margin-top: -2px; }
 .ribbon-auf { position: fixed; z-index: 60; background: var(--ribbon); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,.14); padding: 6px; }
 .ribbon-auf > .group-items { display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, 24px); gap: 2px; align-items: center; justify-items: start; }
+/* Bauportal-Leiste: keine Verankerung des Browsers (Laden in einem Ordner verschob sonst die Liste), Platz unten beim Zuklappen */
+.side-body.portal { overflow-anchor: none; }
+.pt-platz { flex: none; height: 0; }

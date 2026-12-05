@@ -70,7 +70,7 @@ export async function ordnerBaum(projekt: string, pfad: string, host: HTMLElemen
       host.append(kids);
       let loaded = false;
       row.onclick = () => {
-        kids.classList.toggle("hidden");
+        ohneSprung(row, () => kids.classList.toggle("hidden"));
         row.classList.toggle("open", !kids.classList.contains("hidden"));
         if (!loaded) {
           loaded = true;
@@ -81,6 +81,38 @@ export async function ordnerBaum(projekt: string, pfad: string, host: HTMLElemen
   }
 }
 
+/** Auf-/Zuklappen bewegt nichts (Video 05.12.2026): die angeklickte Zeile bleibt an ihrer Stelle. Wird die Liste beim Zuklappen
+ *  kürzer als die Rollposition, rückte der Browser sonst alles nach – dafür bleibt unten so viel Platz frei, wie nötig ist; er
+ *  schrumpft, sobald man nach oben rollt. */
+function ohneSprung(zeile: HTMLElement, klappen: () => void) {
+  let rb = zeile.parentElement;   // der Bereich, der rollt
+  while (rb && !/auto|scroll/.test(getComputedStyle(rb).overflowY)) rb = rb.parentElement;
+  if (!rb) return klappen();
+  let platz = rb.querySelector<HTMLElement>(":scope > .pt-platz");
+  if (!platz) {
+    platz = el("div", { class: "pt-platz" });
+    rb.append(platz);
+  }
+  if (!rb.dataset.platz) {
+    rb.dataset.platz = "1";
+    rb.addEventListener("scroll", () => {
+      const p = rb.querySelector<HTMLElement>(":scope > .pt-platz");
+      if (!p) return;
+      // nur so viel Platz, wie die Rollposition noch braucht
+      const h = p.offsetHeight, noetig = Math.max(0, rb.scrollTop + rb.clientHeight - (rb.scrollHeight - h));
+      if (noetig < h) p.style.height = `${noetig}px`;
+    });
+  }
+  const st = rb.scrollTop;
+  klappen();
+  // Inhalt bis zum Platz (scrollHeight hilft nicht: sie wird nie kleiner als der Bereich) – fehlt > 0: Liste kürzer als die Rollposition
+  const bis = platz.getBoundingClientRect().top - rb.getBoundingClientRect().top + rb.scrollTop + parseFloat(getComputedStyle(rb).paddingBottom);
+  const fehlt = st + rb.clientHeight - bis;
+  platz.style.height = `${Math.max(0, fehlt)}px`;
+  rb.scrollTop = st;
+  if (rb.scrollTop < st) platz.style.height = `${platz.offsetHeight + st - rb.scrollTop}px`, rb.scrollTop = st;   // Abstände der Spalte
+}
+
 /** Abschnitt mit Kopfzeile zum Auf- und Zuklappen; der Inhalt kann beim ersten Aufklappen geladen werden */
 export function abschnitt(host: HTMLElement, titel: string, offen: boolean, laden?: (kids: HTMLElement) => void) {
   const kopf = el("div", { class: "pt-section" + (offen ? " open" : "") }, icon("chevronRight", 12), el("span", {}, titel));
@@ -89,7 +121,7 @@ export function abschnitt(host: HTMLElement, titel: string, offen: boolean, lade
   let geladen = offen;
   if (offen && laden) laden(kids);
   kopf.onclick = () => {
-    kids.classList.toggle("hidden");
+    ohneSprung(kopf, () => kids.classList.toggle("hidden"));
     kopf.classList.toggle("open", !kids.classList.contains("hidden"));
     if (!geladen && laden) laden(kids);
     geladen = true;
