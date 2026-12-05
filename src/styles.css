@@ -408,6 +408,7 @@ button.runde-link.kopier { flex: 1; text-align: left; background: #f4f6f9; borde
 
 /* Bauportal Office als Reiter (05.12.2026) */
 .office-host { flex: 1; display: flex; }
-.office-rahmen { flex: 1; border: 0; width: 100%; height: 100%; background: #fff; }
+/* wie im Bauportal: Office-Oberfläche in 90 % (Menüband und Ansicht wie die Zoomstufe des Browsers, 05.12.2026) */
+.office-rahmen { flex: 1; border: 0; min-width: 0; background: #fff; zoom: 0.9; }
 .app.office-vorn .ribbon, .app.office-vorn .welcome { display: none; }
 .doc-tab.office svg { color: #2b6cb0; }
