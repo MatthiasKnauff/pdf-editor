@@ -389,3 +389,6 @@ button.runde-link.kopier { flex: 1; text-align: left; background: #f4f6f9; borde
 /* Druckfenster: Zeilen, die nur zum Drucker bzw. nur zur PDF-Datei gehören */
 .print-dlg [hidden] { display: none !important; }
 .viewer[data-tool="radierer"] .page { cursor: cell; }
+/* Mit welchem Bauportal verbunden (Statusleiste, Bauportal-Leiste); Testserver orange */
+.server-schild { display: inline-block; padding: 1px 7px; border-radius: 9px; background: #e6f4f2; color: #0e6f66; font-size: 11px; white-space: nowrap; }
+.server-schild.test { background: #fdebd3; color: #a1520a; }

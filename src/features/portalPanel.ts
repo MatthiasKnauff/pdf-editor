@@ -17,6 +17,14 @@ export interface Stand { index: string; pfad: string; geaendert: string }
 export interface Plan { nr: string; titel: string; gewerk: string; staende: Stand[] }
 
 const base = () => settings().portalUrl.replace(/\/+$/, "");
+
+/** Mit welchem Server der Editor spricht (Wunsch 05.12.2026): Rechnername der Adresse, Testserver erkennbar am „-test“ im Namen */
+export function serverAnzeige(): { name: string; test: boolean; adresse: string } {
+  const adresse = base();
+  const name = new URL(adresse).host;   // die Adresse ist beim Verbinden auf https?:// geprüft
+  return { name, test: /-test\b|test\./i.test(name), adresse };
+}
+export const serverSchild = () => { const s = serverAnzeige(); return el("span", { class: "server-schild" + (s.test ? " test" : ""), title: s.adresse }, s.test ? `Testserver · ${s.name}` : s.name); };
 const token = () => settings().portalToken;
 
 /** Pläne eines Projekts, je Plan der neueste Stand zuerst; ohne Verbindung oder Projekt null */
@@ -198,9 +206,10 @@ export class PortalPanel {
       saveSettings({ portalToken: "", portalWer: "" });
     };
     const head = el("div", { class: "portal-head" }, icon("portal", 14), el("span", {}, `Verbunden als ${settings().portalWer || "…"}`), off);
+    const wo = el("div", { class: "side-hint" }, "Server: ", serverSchild());
     const select = el("select", { class: "side-search" }) as HTMLSelectElement;
     const tree = el("div", { class: "portal-tree" });
-    this.el.replaceChildren(head, select, tree);
+    this.el.replaceChildren(head, wo, select, tree);
     try {
       await this.loadProjects();
     } catch (e) {

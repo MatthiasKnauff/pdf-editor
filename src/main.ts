@@ -14,7 +14,7 @@ import { Sidebar } from "./view/sidebar";
 import { checkForUpdates as checkUpdates } from "./features/updates";
 import { PortalSync, isPortalLink, loadPlan } from "./features/bauportal";
 import { RundePanel } from "./features/runde";
-import { PortalPanel, planPdf, projekte, teilen, type Projekt } from "./features/portalPanel";
+import { PortalPanel, planPdf, serverSchild, projekte, teilen, type Projekt } from "./features/portalPanel";
 import { waehleQuellen } from "./features/quelle";
 import { askRestore, backup, discardBackup, findBackups, loadBackup } from "./features/recovery";
 import { tempDir } from "@tauri-apps/api/path";
@@ -532,10 +532,11 @@ const pageCount = el("span", {});
 const sizeInfo = el("span", { class: "muted" });
 const scaleInfo = el("span", { class: "muted" });
 const portalInfo = el("span", { class: "portal-info" });
+const serverInfo = el("span", { class: "server-info" });   // mit welchem Bauportal verbunden (Wunsch 05.12.2026)
 const hint = el("span", { class: "hint" });
 const zoomLabel = el("button", { class: "zoom-label", title: "Zoom: auf 100 % (Originalgröße)" }, "100 %");
 const zoomSlider = el("input", { type: "range", min: "0", max: "1000", class: "zoom-slider", title: "Zoom" }) as HTMLInputElement;
-status.append(el("span", {}, "Seite "), pageInput, pageCount, sizeInfo, scaleInfo, portalInfo, hint, el("span", { class: "spacer" }), zoomLabel, zoomSlider);
+status.append(el("span", {}, "Seite "), pageInput, pageCount, sizeInfo, scaleInfo, portalInfo, hint, el("span", { class: "spacer" }), serverInfo, zoomLabel, zoomSlider);
 pageInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter") {
     const n = parseInt(pageInput.value, 10);
@@ -576,6 +577,7 @@ function updateStatus() {
   }
   portalInfo.replaceChildren(...(cur.portal ? [icon("portal", 14), cur.portal.status.text] : []));
   portalInfo.classList.toggle("offline", !!cur.portal && !cur.portal.status.ok);
+  serverInfo.replaceChildren(...(settings().portalToken ? [serverSchild()] : []));
   zoomLabel.textContent = `${Math.round((viewer.scale / PX_PER_PT_100) * 100)} %`;
   zoomSlider.value = String(Math.round(scaleToSlider(viewer.scale)));
   hint.textContent = session.isOpen ? TOOL_HINTS[tools.tool] : "";
