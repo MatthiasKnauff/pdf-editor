@@ -392,3 +392,10 @@ button.runde-link.kopier { flex: 1; text-align: left; background: #f4f6f9; borde
 /* Mit welchem Bauportal verbunden (Statusleiste, Bauportal-Leiste); Testserver orange */
 .server-schild { display: inline-block; padding: 1px 7px; border-radius: 9px; background: #e6f4f2; color: #0e6f66; font-size: 11px; white-space: nowrap; }
 .server-schild.test { background: #fdebd3; color: #a1520a; }
+/* Menüband zu schmal (05.12.2026): Blöcke klappen von rechts zu einem Knopf zusammen, der seine Knöpfe darunter aufklappt */
+.group-zu { display: none; }
+.group.zu > .group-items, .group.zu > .group-label { display: none; }
+.group.zu > .group-zu { display: flex; align-self: center; margin: 2px 0; }
+.group-zu > svg:last-child { margin-top: -2px; }
+.ribbon-auf { position: fixed; z-index: 60; background: var(--ribbon); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,.14); padding: 6px; }
+.ribbon-auf > .group-items { display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, 24px); gap: 2px; align-items: center; justify-items: start; }
