@@ -390,6 +390,9 @@ button.runde-link.kopier { flex: 1; text-align: left; background: #f4f6f9; borde
 .print-dlg [hidden] { display: none !important; }
 .viewer[data-tool="radierer"] .page { cursor: cell; }
 /* Mit welchem Bauportal verbunden (Statusleiste, Bauportal-Leiste); Testserver orange */
+.portal-kopf { display: flex; flex-direction: column; gap: 1px; }
+.portal-server { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: 12px; padding-left: 20px; color: var(--muted); }
+.portal-server .server-schild { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .server-schild { display: inline-block; padding: 1px 7px; border-radius: 9px; background: #e6f4f2; color: #0e6f66; font-size: 11px; white-space: nowrap; }
 .server-schild.test { background: #fdebd3; color: #a1520a; }
 /* Menüband zu schmal (05.12.2026): Blöcke klappen von rechts zu einem Knopf zusammen, der seine Knöpfe darunter aufklappt */
@@ -402,3 +405,9 @@ button.runde-link.kopier { flex: 1; text-align: left; background: #f4f6f9; borde
 /* Bauportal-Leiste: keine Verankerung des Browsers (Laden in einem Ordner verschob sonst die Liste), Platz unten beim Zuklappen */
 .side-body.portal { overflow-anchor: none; }
 .pt-platz { flex: none; height: 0; }
+
+/* Bauportal Office als Reiter (05.12.2026) */
+.office-host { flex: 1; display: flex; }
+.office-rahmen { flex: 1; border: 0; width: 100%; height: 100%; background: #fff; }
+.app.office-vorn .ribbon, .app.office-vorn .welcome { display: none; }
+.doc-tab.office svg { color: #2b6cb0; }

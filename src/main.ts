@@ -14,6 +14,7 @@ import { Sidebar } from "./view/sidebar";
 import { checkForUpdates as checkUpdates } from "./features/updates";
 import { PortalSync, isPortalLink, loadPlan } from "./features/bauportal";
 import { RundePanel } from "./features/runde";
+import { OfficeReiter } from "./features/officeTab";
 import { PortalPanel, planPdf, serverSchild, projekte, teilen, type Projekt } from "./features/portalPanel";
 import { waehleQuellen } from "./features/quelle";
 import { askRestore, backup, discardBackup, findBackups, loadBackup } from "./features/recovery";
@@ -46,6 +47,12 @@ const center = el("div", { class: "center" });
 const status = el("div", { class: "status" });
 const welcome = el("div", { class: "welcome" });
 const tabbar = el("div", { class: "doc-tabs", role: "tablist" });
+// Word/Excel aus dem Bauportal als Reiter neben den PDFs (05.12.2026); vorn ein Office-Reiter → PDF-Ansicht und Menüband treten zurück
+const office = new OfficeReiter(center, () => {
+  for (const d of docs) d.host.classList.toggle("hidden", !!office.aktiv || d !== cur);
+  app.classList.toggle("office-vorn", !!office.aktiv);
+  renderTabs();
+});
 document.body.append(app);
 const runde = new RundePanel();
 const sidebar = new Sidebar({
@@ -54,7 +61,7 @@ const sidebar = new Sidebar({
   rundeOffen: (an) => runde.offen(an),
   session: () => session,
   resized: () => docs.forEach((d) => d.thumbs?.resized()),
-  portal: () => new PortalPanel((link) => openPortal(link)).el,
+  portal: () => new PortalPanel((link) => openPortal(link), (projekt, pfad) => openOffice(projekt, pfad)).el,
   goToPage: (i) => viewer.goTo(i),
   showAnnot: (pageId, a) => {
     const i = session.state.pages.findIndex((p) => p.id === pageId);
@@ -188,6 +195,8 @@ function createDoc(): Doc {
 function activate(doc: Doc) {
   if (cur && cur !== doc) cur.tools.commitEditor();
   cur = doc;
+  office.verbergen();
+  app.classList.remove("office-vorn");
   ({ session, viewer, tools, search, thumbs } = doc);
   for (const d of docs) {
     d.host.classList.toggle("hidden", d !== doc);
@@ -206,7 +215,7 @@ function renderTabs() {
     if (!d.session.isOpen && docs.length === 1) continue;
     const name = d.session.isOpen ? d.session.name : "Neu";
     const close = el("button", { class: "doc-tab-close", title: "Schließen (Strg+W)" }, icon("close", 14));
-    const t = el("div", { class: "doc-tab" + (d === cur ? " active" : ""), role: "tab", title: d.portal ? d.portal.status.text : d.session.path ?? name }, el("span", { class: "dirty" }, d.session.dirty ? "•" : ""), d.portal ? icon("portal", 14) : "", el("span", { class: "doc-tab-name" }, name), close);
+    const t = el("div", { class: "doc-tab" + (d === cur && !office.aktiv ? " active" : ""), role: "tab", title: d.portal ? d.portal.status.text : d.session.path ?? name }, el("span", { class: "dirty" }, d.session.dirty ? "•" : ""), d.portal ? icon("portal", 14) : "", el("span", { class: "doc-tab-name" }, name), close);
     if (d.portal && !d.portal.status.ok) t.classList.add("offline");
     t.addEventListener("click", () => activate(d));
     // Seiten auf ein Register ziehen: kurz darüber halten wechselt hin (Ablegen an einer Stelle der Seitenleiste), Loslassen hängt hinten an
@@ -239,6 +248,7 @@ function renderTabs() {
     });
     tabbar.append(t);
   }
+  tabbar.append(...office.reiter());
   if (tabbar.childElementCount) {
     const plus = el("button", { class: "doc-tab-new", title: "PDF öffnen (Strg+O)" }, icon("open", 16));
     plus.onclick = () => void openFile();
@@ -751,6 +761,18 @@ async function openPaths(paths: string[]) {
 }
 
 /** Plan aus dem Bauportal öffnen (Link pdfeditor://open?u=…) und die Skizzen abgleichen */
+/** Word, Excel & Co. aus dem Bauportal in Bauportal Office (nur mit Verbindung) */
+async function openOffice(projekt: string, pfad: string) {
+  const bar = progress("Bauportal Office wird geöffnet", false);
+  try {
+    await office.oeffnen(projekt, pfad);
+  } catch (e) {
+    toast(e instanceof Error ? e.message : String(e), "error", 6000);
+  } finally {
+    bar.close();
+  }
+}
+
 async function openPortal(link: string) {
   const bar = progress("Plan wird aus dem Bauportal geladen", false);
   try {

@@ -7,6 +7,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { onSettings, saveSettings, settings } from "../core/settings";
 import { PortalError, json, loadPlan } from "./bauportal";
+import { istOffice } from "./officeTab";
 import { el } from "../ui/dialog";
 import { icon } from "../ui/icons";
 
@@ -46,7 +47,8 @@ export function verloren(e: unknown) {
 }
 
 /** Inhalt eines Ordners im Projekt als Baum (Ordner klappen auf und laden erst dann); pdf: was eine PDF-Zeile tut */
-export async function ordnerBaum(projekt: string, pfad: string, host: HTMLElement, pdf: (row: HTMLElement, pfad: string) => void) {
+/** Dateibaum eines Projekts; pdf/office: was ein Doppelklick auf eine PDF bzw. eine Word-/Excel-Datei tut */
+export async function ordnerBaum(projekt: string, pfad: string, host: HTMLElement, pdf: (row: HTMLElement, pfad: string) => void, office?: (row: HTMLElement, pfad: string) => void) {
   const wait = el("div", { class: "side-hint" }, "Wird geladen …");
   host.append(wait);
   let list: Eintrag[];
@@ -63,7 +65,8 @@ export async function ordnerBaum(projekt: string, pfad: string, host: HTMLElemen
   for (const x of list) {
     const path = pfad ? `${pfad}/${x.name}` : x.name;
     const isPdf = !x.ordner && /\.pdf$/i.test(x.name);
-    const row = el("div", { class: "pt-row" + (x.ordner ? " dir" : isPdf ? " pdf" : " other"), title: path }, icon(x.ordner ? "folderOpen" : isPdf ? "fileText" : "files", 14), el("span", {}, x.name));
+    const isOffice = !x.ordner && !!office && istOffice(x.name);
+    const row = el("div", { class: "pt-row" + (x.ordner ? " dir" : isPdf ? " pdf" : isOffice ? " office" : " other"), title: isOffice ? `${path} – Doppelklick öffnet in Bauportal Office` : path }, icon(x.ordner ? "folderOpen" : isPdf || isOffice ? "fileText" : "files", 14), el("span", {}, x.name));
     host.append(row);
     if (x.ordner) {
       const kids = el("div", { class: "pt-kids hidden" });
@@ -74,10 +77,11 @@ export async function ordnerBaum(projekt: string, pfad: string, host: HTMLElemen
         row.classList.toggle("open", !kids.classList.contains("hidden"));
         if (!loaded) {
           loaded = true;
-          void ordnerBaum(projekt, path, kids, pdf);
+          void ordnerBaum(projekt, path, kids, pdf, office);
         }
       };
     } else if (isPdf) pdf(row, path);
+    else if (isOffice) office!(row, path);
   }
 }
 
@@ -162,7 +166,7 @@ export class PortalPanel {
   private drawnFor: string | null = null;
 
   /** open: Plan-Link pdfeditor://open?u=… im Editor öffnen (derselbe Weg wie der Knopf im Bauportal) */
-  constructor(private open: (link: string) => Promise<void>) {
+  constructor(private open: (link: string) => Promise<void>, private office: (projekt: string, pfad: string) => Promise<void>) {
     onSettings(() => {
       if (token() === this.drawnFor) return;
       this.render();
@@ -238,10 +242,10 @@ export class PortalPanel {
       saveSettings({ portalToken: "", portalWer: "" });
     };
     const head = el("div", { class: "portal-head" }, icon("portal", 14), el("span", {}, `Verbunden als ${settings().portalWer || "…"}`), off);
-    const wo = el("div", { class: "side-hint" }, "Server: ", serverSchild());
+    const wo = el("div", { class: "portal-server" }, "Server: ", serverSchild());
     const select = el("select", { class: "side-search" }) as HTMLSelectElement;
     const tree = el("div", { class: "portal-tree" });
-    this.el.replaceChildren(head, wo, select, tree);
+    this.el.replaceChildren(el("div", { class: "portal-kopf" }, head, wo), select, tree);
     try {
       await this.loadProjects();
     } catch (e) {
@@ -288,7 +292,7 @@ export class PortalPanel {
     for (const p of plaene) aktuell.append(stand(p, p.staende[0]!));
     const alt = plaene.flatMap((p) => p.staende.slice(1).map((s) => stand(p, s)));
     if (alt.length) abschnitt(host, `Ältere Stände (${alt.length})`, false).append(...alt);
-    abschnitt(host, "Alle Dateien", false, (kids) => void ordnerBaum(projekt, "", kids, (row, p) => (row.ondblclick = () => void this.openPlan(projekt, p))));
+    abschnitt(host, "Alle Dateien", false, (kids) => void ordnerBaum(projekt, "", kids, (row, p) => (row.ondblclick = () => void this.openPlan(projekt, p)), (row, p) => (row.ondblclick = () => void this.office(projekt, p))));
   }
 
   private async openPlan(projekt: string, pfad: string) {
