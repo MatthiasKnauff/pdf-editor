@@ -412,3 +412,17 @@ button.runde-link.kopier { flex: 1; text-align: left; background: #f4f6f9; borde
 .office-rahmen { flex: 1; border: 0; min-width: 0; background: #fff; zoom: 0.9; }
 .app.office-vorn .ribbon, .app.office-vorn .welcome { display: none; }
 .doc-tab.office svg { color: #2b6cb0; }
+
+/* Neue Office-Datei (07.12.2026) */
+.pt-plus { margin-left: auto; border: 1px solid #c8d6ea; background: #fff; border-radius: 4px; padding: 0 6px; font-size: 11.5px; color: #1c5d99; cursor: pointer; }
+.pt-plus:hover { background: #eef3fb; }
+.on { display: flex; flex-direction: column; gap: 6px; min-width: 380px; }
+.on-titel { font-weight: 600; margin-top: 6px; }
+.on-reihe { display: flex; flex-wrap: wrap; gap: 6px; }
+.on-liste { display: flex; flex-direction: column; gap: 2px; max-height: 220px; overflow: auto; }
+.on-liste .on-wahl { text-align: left; }
+.on-wahl { border: 1px solid #c8c8c8; background: #fff; border-radius: var(--radius); padding: 5px 10px; cursor: pointer; }
+.on-wahl.an { border-color: var(--accent); background: #e7effb; color: #174a8c; }
+.on-feld { display: flex; flex-direction: column; gap: 3px; margin-top: 8px; }
+.on-feld input { padding: 5px 8px; border: 1px solid #c8c8c8; border-radius: var(--radius); }
+.on-ort { color: #777; font-size: 12px; }

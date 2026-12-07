@@ -8,7 +8,9 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { onSettings, saveSettings, settings } from "../core/settings";
 import { PortalError, json, loadPlan } from "./bauportal";
 import { istOffice } from "./officeTab";
-import { el } from "../ui/dialog";
+import { officeNeu } from "./officeNeu";
+import { showMenu } from "../ui/menu";
+import { el, toast } from "../ui/dialog";
 import { icon } from "../ui/icons";
 
 export interface Projekt { id: string; nummer: string; name: string; archiviert: boolean }
@@ -47,8 +49,9 @@ export function verloren(e: unknown) {
 }
 
 /** Inhalt eines Ordners im Projekt als Baum (Ordner klappen auf und laden erst dann); pdf: was eine PDF-Zeile tut */
-/** Dateibaum eines Projekts; pdf/office: was ein Doppelklick auf eine PDF bzw. eine Word-/Excel-Datei tut */
-export async function ordnerBaum(projekt: string, pfad: string, host: HTMLElement, pdf: (row: HTMLElement, pfad: string) => void, office?: (row: HTMLElement, pfad: string) => void) {
+/** Dateibaum eines Projekts; pdf/office: was ein Doppelklick auf eine PDF bzw. eine Word-/Excel-Datei tut; neu: Rechtsklick auf einen
+ *  Ordner bietet „Neue Office-Datei …“ an (laden = den Ordner danach neu lesen) */
+export async function ordnerBaum(projekt: string, pfad: string, host: HTMLElement, pdf: (row: HTMLElement, pfad: string) => void, office?: (row: HTMLElement, pfad: string) => void, neu?: (pfad: string, laden: () => void) => void) {
   const wait = el("div", { class: "side-hint" }, "Wird geladen …");
   host.append(wait);
   let list: Eintrag[];
@@ -77,8 +80,18 @@ export async function ordnerBaum(projekt: string, pfad: string, host: HTMLElemen
         row.classList.toggle("open", !kids.classList.contains("hidden"));
         if (!loaded) {
           loaded = true;
-          void ordnerBaum(projekt, path, kids, pdf, office);
+          void ordnerBaum(projekt, path, kids, pdf, office, neu);
         }
+      };
+      if (neu) row.oncontextmenu = (e) => {
+        e.preventDefault();
+        showMenu([{ label: "Neue Office-Datei …", icon: "fileText", run: () => neu(path, () => {
+          loaded = true;
+          kids.replaceChildren();
+          kids.classList.remove("hidden");
+          row.classList.add("open");
+          void ordnerBaum(projekt, path, kids, pdf, office, neu);
+        }) }], e.clientX, e.clientY);
       };
     } else if (isPdf) pdf(row, path);
     else if (isOffice) office!(row, path);
@@ -118,12 +131,25 @@ function ohneSprung(zeile: HTMLElement, klappen: () => void) {
 }
 
 /** Abschnitt mit Kopfzeile zum Auf- und Zuklappen; der Inhalt kann beim ersten Aufklappen geladen werden */
-export function abschnitt(host: HTMLElement, titel: string, offen: boolean, laden?: (kids: HTMLElement) => void) {
-  const kopf = el("div", { class: "pt-section" + (offen ? " open" : "") }, icon("chevronRight", 12), el("span", {}, titel));
+const neuLadenVon = new WeakMap<HTMLElement, () => void>();
+/** Abschnitt aufklappen und seinen Inhalt neu lesen (z. B. nach einer neuen Datei) */
+export const abschnittNeuLaden = (kids: HTMLElement) => neuLadenVon.get(kids)?.();
+
+/** Aufklappbarer Abschnitt; extra: Knopf rechts im Kopf (Klick darauf klappt nicht) */
+export function abschnitt(host: HTMLElement, titel: string, offen: boolean, laden?: (kids: HTMLElement) => void, extra?: HTMLElement) {
+  const kopf = el("div", { class: "pt-section" + (offen ? " open" : "") }, icon("chevronRight", 12), el("span", {}, titel), extra ?? "");
+  extra?.addEventListener("click", (e) => e.stopPropagation());
   const kids = el("div", { class: "pt-section-kids" + (offen ? "" : " hidden") });
   host.append(kopf, kids);
   let geladen = offen;
   if (offen && laden) laden(kids);
+  if (laden) neuLadenVon.set(kids, () => {
+    geladen = true;
+    kids.replaceChildren();
+    kids.classList.remove("hidden");
+    kopf.classList.add("open");
+    laden(kids);
+  });
   kopf.onclick = () => {
     ohneSprung(kopf, () => kids.classList.toggle("hidden"));
     kopf.classList.toggle("open", !kids.classList.contains("hidden"));
@@ -292,7 +318,17 @@ export class PortalPanel {
     for (const p of plaene) aktuell.append(stand(p, p.staende[0]!));
     const alt = plaene.flatMap((p) => p.staende.slice(1).map((s) => stand(p, s)));
     if (alt.length) abschnitt(host, `Ältere Stände (${alt.length})`, false).append(...alt);
-    abschnitt(host, "Alle Dateien", false, (kids) => void ordnerBaum(projekt, "", kids, (row, p) => (row.ondblclick = () => void this.openPlan(projekt, p)), (row, p) => (row.ondblclick = () => void this.office(projekt, p))));
+    const pdf = (row: HTMLElement, p: string) => (row.ondblclick = () => void this.openPlan(projekt, p));
+    const office = (row: HTMLElement, p: string) => (row.ondblclick = () => void this.office(projekt, p));
+    // ＋ Neu (Wunsch 07.12.2026): im Kopf für die oberste Ebene, per Rechtsklick in jedem Ordner – danach gleich als Office-Reiter offen
+    const neu = (pfad: string, laden: () => void) => void officeNeu(projekt, pfad).then(async (p) => {
+      if (!p) return;
+      laden();
+      await this.office(projekt, p);
+    }, (e) => toast(e instanceof Error ? e.message : String(e), "error", 6000));
+    const plus = el("button", { type: "button", class: "pt-plus", title: "Neue Office-Datei (Dokument, Tabelle … oder aus einer Vorlage) – Rechtsklick auf einen Ordner legt sie dort an" }, "＋ Neu");
+    const alle: HTMLElement = abschnitt(host, "Alle Dateien", false, (kids) => void ordnerBaum(projekt, "", kids, pdf, office, neu), plus);
+    plus.onclick = () => neu("", () => abschnittNeuLaden(alle));
   }
 
   private async openPlan(projekt: string, pfad: string) {
