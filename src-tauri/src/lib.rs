@@ -293,6 +293,42 @@ async fn pdf_text(engine: tauri::State<'_, EngineHandle>, doc: u32, page: i32) -
     engine.run(move |e| e.text(doc, page)).await
 }
 
+/// Das Programmfenster aus tauri.conf.json – hier gebaut, weil nur so ein Download-Handler dazukommt: Bauportal Office lädt
+/// „Herunterladen“ über einen versteckten Rahmen, das braucht im Programmfenster einen Handler (07.12.2026). Die Datei kommt in den
+/// Download-Ordner (nie überschrieben: „ (2)“), danach meldet die Oberfläche sie – ein PDF öffnet sie gleich als Register.
+fn hauptfenster(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let cfg = app.config().app.windows.iter().find(|w| w.label == "main").cloned().ok_or("Fensterangaben fehlen")?;
+    let h = app.handle().clone();
+    tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)?
+        .on_download(move |_w, ev| {
+            match ev {
+                tauri::webview::DownloadEvent::Requested { destination, .. } => {
+                    if let Ok(ordner) = h.path().download_dir() {
+                        let name = destination.file_name().map(|n| n.to_owned()).unwrap_or_else(|| "Download".into());
+                        *destination = frei(ordner.join(name));
+                    }
+                }
+                tauri::webview::DownloadEvent::Finished { path, success, .. } => {
+                    let _ = h.emit("heruntergeladen", (path.map(|p| p.to_string_lossy().to_string()), success));
+                }
+                _ => {}
+            }
+            true
+        })
+        .build()?;
+    Ok(())
+}
+
+/// Freier Dateiname: „Name.pdf“, sonst „Name (2).pdf“, „Name (3).pdf“ …
+fn frei(p: std::path::PathBuf) -> std::path::PathBuf {
+    if !p.exists() {
+        return p;
+    }
+    let stamm = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let endung = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    (2..).map(|i| p.with_file_name(format!("{stamm} ({i}){endung}"))).find(|q| !q.exists()).expect("unendlich viele Namen")
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -324,6 +360,7 @@ pub fn run() {
             }
             let engine = EngineHandle::start(dirs).map_err(|e| format!("PDF-Engine (PDFium) fehlt: {e}"))?;
             app.manage(engine);
+            hauptfenster(app)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

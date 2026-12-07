@@ -1611,6 +1611,14 @@ void listen<string[]>("open-files", (e) => {
   void openPaths(e.payload);
 });
 
+// Heruntergeladen (Bauportal Office „Herunterladen als …“): ein PDF gleich als Register, sonst Meldung mit dem Ort
+void listen<[string | null, boolean]>("heruntergeladen", (e) => {
+  const [pfad, ok] = e.payload;
+  if (!ok || !pfad) return toast("Herunterladen hat nicht geklappt.", "error", 5000);
+  if (/\.pdf$/i.test(pfad)) void openPaths([pfad]);
+  toast(`Heruntergeladen: ${pfad}`, "ok", 5000);
+});
+
 // ---------- Updates / Fehlerprotokoll ----------
 function checkForUpdates(manual: boolean) {
   return checkUpdates(manual, () => docs.filter((d) => d.session.dirty).map((d) => d.session.name));
