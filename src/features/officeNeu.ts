@@ -33,7 +33,7 @@ export async function officeNeu(projekt: string, ordner: string): Promise<string
     }
     hinweis.textContent = w.vorlage ? "wie die Vorlage" : arten.find((a) => a.art === w.art)?.name ?? "";
   };
-  const body = el("div", { class: "on" },
+  const body = el("div", { class: "office-neu" },
     el("div", { class: "on-titel" }, "Leer"),
     el("div", { class: "on-reihe" }, ...arten.map((a) => knopf(a.titel, { art: a.art }))),
     ...(vorlagen.length ? [el("div", { class: "on-titel" }, "Vorlagen des Büros"), el("div", { class: "on-liste" }, ...vorlagen.map((v) => knopf(v.name, { vorlage: v.name })))] : []),

@@ -16,9 +16,19 @@ interface Oeffnen { url: string; token: string; ttl: number; schreiben: boolean;
 interface Reiter { key: string; name: string; host: HTMLElement; schreiben: boolean }
 
 /** Die Office-Reiter neben den PDF-Registern: zeigen, zeichnen, schließen */
+/** Größe der Office-Oberfläche wie im Browser: ab Werk 90 %, gemerkt auf diesem Gerät */
+const GROESSE = "pdfeditor.officeGroesse";
+
 export class OfficeReiter {
   readonly liste: Reiter[] = [];
   aktiv: Reiter | null = null;
+  groesse = localStorage.getItem(GROESSE) === "1" ? 1 : 0.9;
+
+  groesseUmschalten() {
+    this.groesse = this.groesse === 1 ? 0.9 : 1;
+    localStorage.setItem(GROESSE, String(this.groesse));
+    for (const r of this.liste) (r.host.querySelector(".office-rahmen") as HTMLElement).style.zoom = String(this.groesse);
+  }
 
   /** center: Fläche der Register; wechsel: nach jedem Wechsel (Register neu zeichnen, PDF-Ansicht aus/an) */
   constructor(private center: HTMLElement, private wechsel: () => void) {}
@@ -31,6 +41,7 @@ export class OfficeReiter {
     const o = await json<Oeffnen>("POST", `${base}/pdfeditor/konto/office`, { projekt, pfad }, settings().portalToken);
     const ziel = `office-${Math.random().toString(36).slice(2)}`;
     const rahmen = el("iframe", { name: ziel, title: name, class: "office-rahmen", allow: "clipboard-read *; clipboard-write *; fullscreen" }) as HTMLIFrameElement;
+    rahmen.style.zoom = String(this.groesse);
     const formular = el("form", { method: "post", target: ziel, action: o.url, hidden: "" },
       el("input", { type: "hidden", name: "access_token", value: o.token }), el("input", { type: "hidden", name: "access_token_ttl", value: String(o.ttl) })) as HTMLFormElement;
     const host = el("div", { class: "doc-host office-host hidden" }, rahmen, formular);

@@ -192,7 +192,11 @@ export class PortalPanel {
   private drawnFor: string | null = null;
 
   /** open: Plan-Link pdfeditor://open?u=… im Editor öffnen (derselbe Weg wie der Knopf im Bauportal) */
+  /** „Alle Dateien“ des gezeigten Projekts aufklappen und neu lesen (Menüband: neue Office-Datei, „Aus dem Bauportal“) */
+  private alleNeu: (() => void) | null = null;
+
   constructor(private open: (link: string) => Promise<void>, private office: (projekt: string, pfad: string) => Promise<void>) {
+    window.addEventListener("portal-dateien", () => this.alleNeu?.());
     onSettings(() => {
       if (token() === this.drawnFor) return;
       this.render();
@@ -329,6 +333,7 @@ export class PortalPanel {
     const plus = el("button", { type: "button", class: "pt-plus", title: "Neue Office-Datei (Dokument, Tabelle … oder aus einer Vorlage) – Rechtsklick auf einen Ordner legt sie dort an" }, "＋ Neu");
     const alle: HTMLElement = abschnitt(host, "Alle Dateien", false, (kids) => void ordnerBaum(projekt, "", kids, pdf, office, neu), plus);
     plus.onclick = () => neu("", () => abschnittNeuLaden(alle));
+    this.alleNeu = () => abschnittNeuLaden(alle);
   }
 
   private async openPlan(projekt: string, pfad: string) {

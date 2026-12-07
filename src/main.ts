@@ -15,6 +15,7 @@ import { checkForUpdates as checkUpdates } from "./features/updates";
 import { PortalSync, isPortalLink, loadPlan } from "./features/bauportal";
 import { RundePanel } from "./features/runde";
 import { OfficeReiter } from "./features/officeTab";
+import { officeNeu } from "./features/officeNeu";
 import { PortalPanel, planPdf, serverSchild, projekte, teilen, type Projekt } from "./features/portalPanel";
 import { waehleQuellen } from "./features/quelle";
 import { askRestore, backup, discardBackup, findBackups, loadBackup } from "./features/recovery";
@@ -48,9 +49,18 @@ const status = el("div", { class: "status" });
 const welcome = el("div", { class: "welcome" });
 const tabbar = el("div", { class: "doc-tabs", role: "tablist" });
 // Word/Excel aus dem Bauportal als Reiter neben den PDFs (05.12.2026); vorn ein Office-Reiter → PDF-Ansicht und Menüband treten zurück
+// Office-Reiter vorn: im Menüband nur „Office“; zurück zu einem PDF: der Reiter von vorher
+let reiterVorher = "comment";
+const officeVorn = (an: boolean) => {
+  if (an === app.classList.contains("office-vorn")) return;
+  app.classList.toggle("office-vorn", an);
+  if (an) reiterVorher = ribbon.active;
+  ribbon.show(an ? "office" : reiterVorher === "office" ? "comment" : reiterVorher);
+  refreshUi();
+};
 const office = new OfficeReiter(center, () => {
   for (const d of docs) d.host.classList.toggle("hidden", !!office.aktiv || d !== cur);
-  app.classList.toggle("office-vorn", !!office.aktiv);
+  officeVorn(!!office.aktiv);
   renderTabs();
 });
 document.body.append(app);
@@ -196,7 +206,7 @@ function activate(doc: Doc) {
   if (cur && cur !== doc) cur.tools.commitEditor();
   cur = doc;
   office.verbergen();
-  app.classList.remove("office-vorn");
+  officeVorn(false);
   ({ session, viewer, tools, search, thumbs } = doc);
   for (const d of docs) {
     d.host.classList.toggle("hidden", d !== doc);
@@ -406,10 +416,12 @@ scaleSel.onchange = async () => {
 
 // ---------- Menüband ----------
 const T = (id: ToolId) => () => setTool(id);
+// Vier Reiter (Wunsch 07.12.2026): PDF = das Dokument als Ganzes, Office = Word/Excel aus dem Bauportal, Bearbeiten = alles, was auf
+// die Seite kommt (vorn beim Öffnen), Ansicht = nur anschauen. Jeder Befehl steht genau einmal.
 const tabs: RibbonTab[] = [
   {
-    id: "start",
-    label: "Start",
+    id: "pdf",
+    label: "PDF",
     groups: [
       { label: "Datei", items: [
         { id: "open", label: "Öffnen", icon: "open", big: true, title: "PDF öffnen (Strg+O)", run: () => void openFile() },
@@ -417,27 +429,44 @@ const tabs: RibbonTab[] = [
         { id: "saveAs", label: "Speichern unter", icon: "saveAs", title: "Speichern unter (Strg+Umschalt+S)", run: () => void save(true) },
         { id: "print", label: "Drucken", icon: "print", title: "Drucken (Strg+P)", run: () => void doPrint() },
       ] },
-      { label: "Bearbeiten", items: [
-        { id: "undo", label: "Rückgängig", icon: "undo", title: "Rückgängig (Strg+Z)", run: () => session.undo() },
-        { id: "redo", label: "Wiederholen", icon: "redo", title: "Wiederholen (Strg+Y)", run: () => session.redo() },
-        { id: "select", label: "Auswählen", icon: "select", title: "Auswählen (V)", run: T("select") },
-        { id: "hand", label: "Verschieben", icon: "hand", title: "Ansicht verschieben (H oder Leertaste)", run: T("hand") },
-      ] },
-      { label: "Ansicht", items: [
-        { id: "zoomOut", label: "Kleiner", icon: "zoomOut", title: "Verkleinern (Strg+−)", run: () => zoomStep(-1) },
-        { id: "zoomIn", label: "Größer", icon: "zoomIn", title: "Vergrößern (Strg++)", run: () => zoomStep(1) },
-        { id: "fitWidth", label: "Seitenbreite", icon: "fitWidth", run: () => viewer.fitWidth() },
-        { id: "fitPage", label: "Ganze Seite", icon: "fitPage", title: "Ganze Seite (Strg+0)", run: () => viewer.fitPage() },
-      ] },
-      { label: "Suchen", items: [
-        { id: "search", label: "Suchen", icon: "search", big: true, title: "Im Text suchen (Strg+F)", run: () => search.show() },
-      ] },
       { label: "Bauportal", items: [
-        { id: "invite", label: "Gemeinsam skizzieren", icon: "portal", big: true, title: "Kolleg:innen einladen – sie bekommen dieselbe Datei angezeigt und skizzieren mit (eigene Dateien werden dafür im Bauportal geteilt)", run: () => void einladenAktuell() },
+        { id: "invite", label: "Gemeinsam skizzieren", icon: "portal", big: true, title: "Kolleg:innen zum Mitskizzieren einladen – sie bekommen dieselbe Datei angezeigt (eigene Dateien werden dafür im Projekt geteilt)", run: () => void einladenAktuell() },
+      ] },
+      { label: "Seiten", items: [
+        { id: "rotL", label: "Links drehen", icon: "rotateLeft", run: () => rotatePages(thumbs.selection(), -90) },
+        { id: "rotR", label: "Rechts drehen", icon: "rotateRight", run: () => rotatePages(thumbs.selection(), 90) },
+        { id: "del", label: "Löschen", icon: "trash", big: true, title: "Ausgewählte Seiten löschen", run: () => void deletePages(thumbs.selection()) },
+        { id: "blank", label: "Leere Seite", icon: "blank", run: () => insertBlank() },
+        { id: "insert", label: "PDF einfügen", icon: "insert", title: "Seiten aus einem PDF hinter der aktuellen Seite einfügen – aus einer Datei, einem anderen Register oder dem Bauportal", run: () => void insertFromDialog() },
+      ] },
+      { label: "Aufteilen", items: [
+        { id: "extract", label: "Extrahieren", icon: "extract", big: true, title: "Ausgewählte Seiten als neue PDF speichern", run: () => void extractPages(thumbs.selection()) },
+        { id: "split", label: "Teilen", icon: "split", big: true, title: "Dokument in mehrere PDFs aufteilen", run: () => void splitDocument() },
+        { id: "merge", label: "Zusammenfügen", icon: "files", big: true, title: "Weitere PDFs hinten anhängen – aus Dateien, anderen Registern oder dem Bauportal", run: () => void insertFromDialog(true) },
       ] },
       { label: "Texterkennung", items: [
-        { id: "ocr", label: "Text erkennen", icon: "ocr", big: true, title: "Gescannte Seiten lesen und durchsuchbar machen (OCR)", run: () => void runOcr(session, viewer.currentIndex, ocrHooks()) },
-        { id: "ocrView", label: "Erkannter Text", icon: "eye", title: "Plan blass, erkannter Text darüber – unsichere Wörter orange, sehr unsichere rot; Klick auf ein Wort berichtigt es", run: () => setOcrSicht(!tools.ocrSicht) },
+        { id: "ocr", label: "Text erkennen", icon: "ocr", big: true, title: "Gescannte Seiten lesen und durchsuchbar machen (OCR) – Seiten und Sprache wählbar", run: () => void runOcr(session, viewer.currentIndex, ocrHooks()) },
+        { id: "ocrarea", label: "Bereich", icon: "rect", title: "Rahmen aufziehen: nur diesen Bereich erkennen und den Text kopieren", run: T("ocrarea") },
+        { id: "ocrCopy", label: "Text kopieren", icon: "copy", title: "Erkannten Text der aktuellen Seite in die Zwischenablage", run: () => void textKopieren(session, currentRef()) },
+        { id: "ocrTxt", label: "Als .txt", icon: "fileText", title: "Erkannten Text aller Seiten als Textdatei speichern", run: () => void textSpeichern(session) },
+      ] },
+      { label: "Formular", items: [
+        { id: "formReset", label: "Zurücksetzen", icon: "reset", title: "Alle Formulareingaben verwerfen", run: () => void resetForm() },
+      ] },
+    ],
+  },
+  {
+    id: "office",
+    label: "Office",
+    groups: [
+      { label: "Neu", items: [
+        { id: "officeNeu", label: "Neue Datei", icon: "fileText", big: true, title: "Dokument, Tabelle, Präsentation, Zeichnung oder aus einer Vorlage des Büros – im gewählten Projekt (Rechtsklick auf einen Ordner in der Bauportal-Leiste legt dort an)", run: () => void neueOfficeDatei() },
+      ] },
+      { label: "Öffnen", items: [
+        { id: "officeAuf", label: "Aus dem Bauportal", icon: "portal", big: true, title: "Bauportal-Leiste mit „Alle Dateien“ zeigen – Doppelklick auf Word, Excel & Co. öffnet sie hier", run: () => zeigePortalDateien() },
+      ] },
+      { label: "Ansicht", items: [
+        { id: "officeGroesse", label: "Größe 90 %", icon: "zoomOut", big: true, title: "Größe der Office-Oberfläche – wie die Zoomstufe des Browsers (gemerkt auf diesem Gerät)", run: () => { office.groesseUmschalten(); refreshUi(); } },
       ] },
     ],
   },
@@ -445,8 +474,13 @@ const tabs: RibbonTab[] = [
     id: "comment",
     label: "Bearbeiten",
     groups: [
+      { label: "Rückgängig", items: [
+        { id: "undo", label: "Rückgängig", icon: "undo", title: "Rückgängig (Strg+Z)", run: () => session.undo() },
+        { id: "redo", label: "Wiederholen", icon: "redo", title: "Wiederholen (Strg+Y)", run: () => session.redo() },
+      ] },
       { label: "Auswahl", items: [
         { id: "select", label: "Auswählen", icon: "select", big: true, title: "Abgelegte Objekte anklicken, verschieben, löschen (V)", run: T("select") },
+        { id: "hand", label: "Verschieben", icon: "hand", title: "Ansicht verschieben (H oder Leertaste)", run: T("hand") },
       ] },
       { label: "Text", items: [
         { id: "textedit", label: "Text ändern", icon: "textEdit", big: true, title: "Vorhandenen Text ändern (E)", run: T("textedit") },
@@ -466,71 +500,46 @@ const tabs: RibbonTab[] = [
         { id: "cross", label: "Kreuz", icon: "cross", run: T("cross") },
         { id: "radierer", label: "Radiergummi", icon: "reset", title: "Anmerkungen wegradieren – darüberziehen oder anklicken", run: T("radierer") },
       ] },
-      { label: "Bauportal", items: [
-        { id: "invite", label: "Gemeinsam skizzieren", icon: "portal", big: true, title: "Kolleg:innen zum Mitskizzieren einladen – sie bekommen dieselbe Datei angezeigt (eigene Dateien werden dafür im Projekt geteilt)", run: () => void einladenAktuell() },
-      ] },
+      { label: "Eigenschaften", items: [{ custom: colorBox }, { custom: el("div", { class: "prop-col" }, widthBox, fillBox) }, { custom: el("div", { class: "prop-col" }, sizeBox, fontBox) }] },
       { label: "Einfügen", items: [
         { id: "stamp", label: "Stempel", icon: "stamp", big: true, run: T("stamp") },
         { custom: stampBox },
         { id: "signature", label: "Unterschrift", icon: "signature", big: true, run: () => void startSignature() },
         { id: "image", label: "Bild", icon: "image", run: () => void startImage() },
       ] },
-      { label: "Eigenschaften", items: [{ custom: colorBox }, { custom: el("div", { class: "prop-col" }, widthBox, fillBox) }, { custom: el("div", { class: "prop-col" }, sizeBox, fontBox) }] },
-    ],
-  },
-  {
-    id: "pages",
-    label: "Seiten",
-    groups: [
-      { label: "Drehen", items: [
-        { id: "rotL", label: "Links drehen", icon: "rotateLeft", run: () => rotatePages(thumbs.selection(), -90) },
-        { id: "rotR", label: "Rechts drehen", icon: "rotateRight", run: () => rotatePages(thumbs.selection(), 90) },
-      ] },
-      { label: "Seiten", items: [
-        { id: "del", label: "Löschen", icon: "trash", big: true, title: "Ausgewählte Seiten löschen", run: () => void deletePages(thumbs.selection()) },
-        { id: "blank", label: "Leere Seite", icon: "blank", run: () => insertBlank() },
-        { id: "insert", label: "PDF einfügen", icon: "insert", title: "Seiten aus einem PDF hinter der aktuellen Seite einfügen – aus einer Datei, einem anderen Register oder dem Bauportal", run: () => void insertFromDialog() },
-      ] },
-      { label: "Aufteilen", items: [
-        { id: "extract", label: "Extrahieren", icon: "extract", big: true, title: "Ausgewählte Seiten als neue PDF speichern", run: () => void extractPages(thumbs.selection()) },
-        { id: "split", label: "Teilen", icon: "split", big: true, title: "Dokument in mehrere PDFs aufteilen", run: () => void splitDocument() },
-        { id: "merge", label: "Zusammenfügen", icon: "files", big: true, title: "Weitere PDFs hinten anhängen – aus Dateien, anderen Registern oder dem Bauportal", run: () => void insertFromDialog(true) },
-      ] },
-    ],
-  },
-  {
-    id: "plan",
-    label: "Plan",
-    groups: [
-      { label: "Maßstab", items: [{ custom: el("label", { class: "mini wide" }, el("span", {}, "Maßstab der Seite"), scaleSel) }, { id: "calibrate", label: "Kalibrieren", icon: "calibrate", title: "Maßstab über eine bekannte Strecke bestimmen", run: T("calibrate") }] },
       { label: "Messen", items: [
+        { custom: el("label", { class: "mini wide" }, el("span", {}, "Maßstab der Seite"), scaleSel) },
+        { id: "calibrate", label: "Kalibrieren", icon: "calibrate", title: "Maßstab über eine bekannte Strecke bestimmen", run: T("calibrate") },
         { id: "measure", label: "Länge", icon: "measure", big: true, run: T("measure") },
         { id: "area", label: "Fläche", icon: "area", big: true, run: T("area") },
+      ] },
+    ],
+  },
+  {
+    id: "view",
+    label: "Ansicht",
+    groups: [
+      { label: "Zoom", items: [
+        { id: "zoomOut", label: "Kleiner", icon: "zoomOut", title: "Verkleinern (Strg+−)", run: () => zoomStep(-1) },
+        { id: "zoomIn", label: "Größer", icon: "zoomIn", title: "Vergrößern (Strg++)", run: () => zoomStep(1) },
+        { id: "fitWidth", label: "Seitenbreite", icon: "fitWidth", run: () => viewer.fitWidth() },
+        { id: "fitPage", label: "Ganze Seite", icon: "fitPage", title: "Ganze Seite (Strg+0)", run: () => viewer.fitPage() },
+      ] },
+      { label: "Suchen", items: [
+        { id: "search", label: "Suchen", icon: "search", big: true, title: "Im Text suchen (Strg+F)", run: () => search.show() },
       ] },
       { label: "Vergleichen", items: [
         { id: "compare", label: "Planvergleich", icon: "compare", big: true, title: "Aktuelle Seite mit einem anderen Planstand vergleichen – aus einem geöffneten Register, dem Bauportal oder einer Datei", run: () => void comparePlans(session, viewer.currentIndex, otherTabs(), insertCompareImage) },
       ] },
-    ],
-  },
-  {
-    id: "tools",
-    label: "Werkzeuge",
-    groups: [
-      { label: "Texterkennung", items: [
-        { id: "ocr", label: "Text erkennen", icon: "ocr", big: true, title: "Gescannte Seiten lesen und durchsuchbar machen (OCR) – Seiten und Sprache wählbar", run: () => void runOcr(session, viewer.currentIndex, ocrHooks()) },
-        { id: "ocrarea", label: "Bereich", icon: "rect", title: "Rahmen aufziehen: nur diesen Bereich erkennen und den Text kopieren", run: T("ocrarea") },
+      { label: "Einblenden", items: [
         { id: "ocrView", label: "Erkannter Text", icon: "eye", title: "Plan blass, erkannter Text darüber – unsichere Wörter orange, sehr unsichere rot; Klick auf ein Wort berichtigt es", run: () => setOcrSicht(!tools.ocrSicht) },
-        { id: "ocrCopy", label: "Text kopieren", icon: "copy", title: "Erkannten Text der aktuellen Seite in die Zwischenablage", run: () => void textKopieren(session, currentRef()) },
-        { id: "ocrTxt", label: "Als .txt", icon: "fileText", title: "Erkannten Text aller Seiten als Textdatei speichern", run: () => void textSpeichern(session) },
-      ] },
-      { label: "Formular", items: [
-        { id: "formHl", label: "Felder hervorheben", icon: "forms", run: () => { setShowFormFields(!showFormFields); viewer.refreshForms(); refreshUi(); } },
-        { id: "formReset", label: "Zurücksetzen", icon: "reset", title: "Alle Formulareingaben verwerfen", run: () => void resetForm() },
+        { id: "formHl", label: "Formularfelder", icon: "forms", title: "Felder eines Formulars hervorheben", run: () => { setShowFormFields(!showFormFields); viewer.refreshForms(); refreshUi(); } },
       ] },
     ],
   },
 ];
 const ribbon = new Ribbon(tabs, () => showBackstage());
+ribbon.show("comment");   // beim Öffnen vorn: Bearbeiten
 
 app.append(ribbon.el, tabbar, main, status);
 main.append(side, center);
@@ -632,6 +641,14 @@ function refreshUi() {
   ribbon.setEnabled("redo", session.canRedo);
   // nur mit dem Bauportal nutzbar: erst sichtbar, wenn verbunden oder ein Plan aus dem Bauportal offen ist
   ribbon.setVisible("invite", !!settings().portalToken || docs.some((d) => d.portal));
+  // Reiter: „Office“ nur mit Bauportal-Verbindung; ist ein Office-Reiter vorn, nur „Office“
+  const vorn = app.classList.contains("office-vorn");
+  for (const id of ["pdf", "comment", "view"]) ribbon.reiterSichtbar(id, !vorn);
+  ribbon.reiterSichtbar("office", vorn || !!settings().portalToken);
+  if (!vorn && !settings().portalToken && ribbon.active === "office") ribbon.show("comment");
+  const gb = document.querySelector<HTMLElement>('.rb[data-id="officeGroesse"] span');
+  if (gb) gb.textContent = office.groesse === 1 ? "Größe 100 %" : "Größe 90 %";
+  ribbon.setEnabled("officeGroesse", office.liste.length > 0);
   ribbon.setEnabled("invite", !!cur.portal?.plan.einladen || (!!settings().portalToken && open && !cur.portal));
   runde.zeige(cur.portal?.plan ?? null);
   (colorBox as any).render?.();
@@ -761,6 +778,30 @@ async function openPaths(paths: string[]) {
 }
 
 /** Plan aus dem Bauportal öffnen (Link pdfeditor://open?u=…) und die Skizzen abgleichen */
+/** Neue Office-Datei aus dem Menüband: im gewählten Projekt, oberste Ebene (in einem Ordner: Rechtsklick in der Bauportal-Leiste) */
+async function neueOfficeDatei() {
+  const projekt = settings().portalProjekt;
+  if (!projekt) {
+    zeigePortalDateien();
+    toast("Bitte zuerst in der Bauportal-Leiste ein Projekt wählen.", "info", 4000);
+    return;
+  }
+  try {
+    const pfad = await officeNeu(projekt, "");
+    if (!pfad) return;
+    window.dispatchEvent(new Event("portal-dateien"));   // die Bauportal-Leiste liest „Alle Dateien“ neu
+    await openOffice(projekt, pfad);
+  } catch (e) {
+    toast(e instanceof Error ? e.message : String(e), "error", 6000);
+  }
+}
+
+/** Bauportal-Leiste mit „Alle Dateien“ zeigen */
+function zeigePortalDateien() {
+  sidebar.show("portal");
+  window.dispatchEvent(new Event("portal-dateien"));
+}
+
 /** Word, Excel & Co. aus dem Bauportal in Bauportal Office (nur mit Verbindung) */
 async function openOffice(projekt: string, pfad: string) {
   const bar = progress("Bauportal Office wird geöffnet", false);

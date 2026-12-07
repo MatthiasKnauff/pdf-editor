@@ -117,6 +117,12 @@ export class Ribbon {
     setTimeout(() => { document.addEventListener("pointerdown", aussen, true); document.addEventListener("keydown", taste, true); }, 0);
   }
 
+  /** Reiter ein-/ausblenden (z. B. „Office“ nur mit Bauportal-Verbindung); der vordere Reiter bleibt, wer ihn ausblendet, wählt einen neuen */
+  reiterSichtbar(id: string, on: boolean) {
+    const b = this.tabButtons.get(id);
+    if (b) b.hidden = !on;
+  }
+
   setActive(id: string, on: boolean) {
     for (const b of this.buttons.get(id) ?? []) b.classList.toggle("on", on);
   }
