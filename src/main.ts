@@ -74,6 +74,8 @@ export const huelle = {
   reiter: [] as (() => HTMLElement)[],
   modus: "aus" as "aus" | "vorn" | "neben",
   flaeche: el("div", { class: "huelle-flaeche hidden" }),
+  /** Name im Fenstertitel (die Hülle heißt anders, z. B. „Bauportal“) */
+  name: "Bauportal PDF-Editor",
   /** nach jedem Wechsel des Modus (die Hülle legt ihr Fenster neu) */
   wechsel: [] as ((modus: "aus" | "vorn" | "neben") => void)[],
 };
@@ -109,6 +111,7 @@ export function huelleModus(m: "aus" | "vorn" | "neben") {
   if (m === "vorn") office.verbergen();
   for (const f of huelle.wechsel) f(m);
   renderTabs();
+  updateTitle();
 }
 export { openPortal, openPaths, renderTabs };
 export { huelleHaken } from "./core/huelle";
@@ -709,7 +712,7 @@ function refreshUi() {
 }
 
 function updateTitle() {
-  const t = session.isOpen ? `${session.dirty ? "• " : ""}${session.name} – Bauportal PDF-Editor` : "Bauportal PDF-Editor";
+  const t = session.isOpen && huelle.modus !== "vorn" ? `${session.dirty ? "• " : ""}${session.name} – ${huelle.name}` : huelle.name;
   document.title = t;
   void appWindow.setTitle(t).catch(() => undefined);
 }
