@@ -320,7 +320,8 @@ async function closeDoc(doc: Doc): Promise<boolean> {
 
 /** Register für eine neue Datei: leeres aktuelles Register wiederverwenden */
 function docForNewFile(): Doc {
-  if (cur && !cur.session.isOpen) return cur;
+  // auch das leere erste Register nach vorn holen – in der Hülle stand sonst das Bauportal weiter davor (08.12.2026)
+  if (cur && !cur.session.isOpen) return activate(cur), cur;
   const d = createDoc();
   activate(d);
   return d;
