@@ -1,6 +1,6 @@
 [package]
 name = "pdf-kern"
-version = "0.3.19"
+version = "0.3.20"
 description = "PDF-Technik des Bauportal PDF-Editors (PDFium, Drucken, Bauportal-Anbindung) – benutzt vom eigenständigen Editor und von der Windows-App des Bauportals"
 authors = ["Matthias Knauff"]
 edition = "2021"

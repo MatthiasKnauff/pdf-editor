@@ -1,6 +1,7 @@
 // Zusammenarbeit an einem Plan aus dem Bauportal (Wunsch 04.12.2026): Randleiste mit allen, die mitskizzieren oder eingeladen sind
-// (Stand: dabei · eingeladen · war dabei), Kolleg:innen gleich hier anwählen und einladen, Link für Kolleg:innen und Link für
-// Partner:innen (frei, ohne Anmeldung) – damit geht es auch im Browser ohne den PDF-Editor. Daten vom Bauportal (Adresse „runde“ der
+// (Stand: dabei · eingeladen · war dabei), Kolleg:innen gleich hier anwählen und einladen, Link für Kolleg:innen – damit geht es auch
+// im Browser ohne den PDF-Editor (den freien Link für Partner:innen gibt es nicht mehr, Entscheidung 08.12.2026: das Bauportal teilt
+// über das Partnerportal). Daten vom Bauportal (Adresse „runde“ der
 // Planbeschreibung), alle 5 s nachgefragt, solange die Leiste offen ist. Neu gezeichnet werden nur „Wer mitmacht“ und die Links –
 // die Auswahl zum Einladen bleibt stehen (Suchtext, Haken, Fokus).
 
@@ -9,11 +10,8 @@ import { icon } from "../ui/icons";
 import { einladenAn, json, kollegen, type Plan } from "./bauportal";
 
 interface Person { id: string; name: string; stand: "dabei" | "eingeladen" | "war dabei"; ich: boolean; farbe: string; gast: boolean; besitzer: boolean; von?: string }
-interface FreierLink { id: string; ablauf: string; von: string; link?: string }
-/** freie: fehlt, wo das Bauportal (noch) keine freien Links aus dem Editor anbietet */
-interface Runde { leute: Person[]; link: string; freie?: FreierLink[]; neu?: { id?: string; link: string; bis: string } }
+interface Runde { leute: Person[]; link: string }
 
-const tag = (iso: string) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}.` : "");
 /** Link gekürzt: Rechner und Ende des Schlüssels – ganz steht er im Tooltip und wird kopiert */
 export const kurz = (link: string) => {
   try {
@@ -24,25 +22,11 @@ export const kurz = (link: string) => {
   }
 };
 
-/** Die freien Links selbst kennt nur, wer sie erzeugt hat (das Bauportal speichert nur ihren Fingerabdruck) – je Link-Kennung hier gemerkt */
-const MERK = "pdfeditor.partnerlinks";
-const gemerkt = (): Record<string, { link: string; bis: string }> => {
-  try {
-    const m = JSON.parse(localStorage.getItem(MERK) ?? "{}") as Record<string, { link: string; bis: string }>;
-    const heute = new Date().toISOString().slice(0, 10);
-    return Object.fromEntries(Object.entries(m).filter(([, v]) => v.bis.slice(0, 10) >= heute));
-  } catch {
-    return {};
-  }
-};
-const merken = (id: string, link: string, bis: string) => localStorage.setItem(MERK, JSON.stringify({ ...gemerkt(), [id]: { link, bis } }));
-
 export class RundePanel {
   readonly el = el("div", { class: "side-body runde" });
   private plan: Plan | null = null;
   private timer = 0;
   private sichtbar = false;
-  private dauer = 7;
   // feste Teile: oben wer mitmacht, dann Einladen (bleibt stehen), dann die Links
   private oben = el("div");
   private wahl = el("div");
@@ -131,7 +115,7 @@ export class RundePanel {
         this.an.clear();
         this.such.value = "";
         zeichne();
-        void this.laden(undefined, undefined, true);
+        void this.laden(true);
       } catch (e) {
         toast(`Einladen ging nicht: ${e instanceof Error ? e.message : String(e)}`, "error", 5000);
       }
@@ -147,19 +131,14 @@ export class RundePanel {
     liste?.querySelectorAll<HTMLElement>(".runde-k").forEach((z) => z.classList.toggle("schon", this.dabei.has(z.dataset.id!)));
   }
 
-  private async laden(neu?: "link" | { weg: string }, tage?: number, immer = false) {
+  private async laden(immer = false) {
     const plan = this.plan;
     if (!plan) return void this.el.replaceChildren(el("p", { class: "side-hint" }, "Gemeinsam skizzieren geht bei Plänen aus dem Bauportal. Eigene Dateien teilst du über „Gemeinsam skizzieren“ im Register Start."));
     if (!plan.runde) return this.zeichnen(plan, null);
-    if (!this.sichtbar && !neu && !immer) return;
+    if (!this.sichtbar && !immer) return;
     try {
-      const r = neu === "link" ? await json<Runde>("POST", plan.runde, { tage }) : neu ? await json<Runde>("DELETE", plan.runde, { id: neu.weg }) : await json<Runde>("GET", plan.runde);
+      const r = await json<Runde>("GET", plan.runde);
       if (plan !== this.plan) return;
-      if (r.neu) {
-        if (r.neu.id) merken(r.neu.id, r.neu.link, r.neu.bis);
-        await navigator.clipboard.writeText(r.neu.link).catch(() => undefined);
-        toast(`Link für Partner:innen kopiert – gilt bis ${tag(r.neu.bis)}`, "ok", 4000);
-      }
       this.zeichnen(plan, r);
     } catch (e) {
       if (plan === this.plan) this.oben.replaceChildren(el("p", { class: "side-hint" }, `Bauportal nicht erreichbar: ${e instanceof Error ? e.message : String(e)}`));
@@ -197,31 +176,6 @@ export class RundePanel {
     intern.title = "Öffnet den Plan im Bauportal (mit Anmeldung) – mitskizzieren im Browser, ohne den Bauportal PDF-Editor";
     intern.onclick = kopieren(r.link, "Link für Kolleg:innen");
     teile.push(el("div", { class: "runde-knoepfe" }, intern), el("div", { class: "runde-link", title: r.link }, kurz(r.link)));
-    if (r.freie) {
-      const partner = el("button", { class: "btn small" }, icon("copy", 14), " Link für Partner:innen");
-      partner.title = "Freier Link ohne Anmeldung, nur für diesen Plan – z. B. für Fachplaner:innen oder die Bauherrschaft. Wird erzeugt und kopiert.";
-      partner.onclick = () => void this.laden("link", this.dauer);
-      const dauer = el("span", { class: "runde-dauer" }, "gültig");
-      for (const t of [1, 7, 30]) {
-        const k = el("button", { class: "runde-chip" + (t === this.dauer ? " sel" : ""), title: `Neue Links gelten ${t === 1 ? "einen Tag" : `${t} Tage`}` }, t === 1 ? "1 Tag" : `${t} Tage`);
-        k.onclick = () => {
-          this.dauer = t;
-          dauer.querySelectorAll(".runde-chip").forEach((x) => x.classList.toggle("sel", x === k));
-        };
-        dauer.append(k);
-      }
-      teile.push(el("div", { class: "runde-knoepfe" }, partner, dauer));
-      const m = gemerkt();
-      for (const f of r.freie) {
-        const link = f.link ?? m[f.id]?.link;   // der Neuaufbau nennt den Link selbst, das alte Bauportal nur seinen Fingerabdruck
-        const weg = el("button", { class: "link-btn", title: "Link zurückziehen – wer ihn hat, kommt nicht mehr hinein" }, "zurückziehen");
-        weg.onclick = () => void this.laden({ weg: f.id });
-        const text = link ? el("button", { class: "runde-link kopier", title: `${link}\nKlick: kopieren` }, kurz(link)) : el("span", { class: "runde-link still", title: "Im Bauportal erzeugt – den Link selbst kennt nur, wer ihn erzeugt hat" }, "Link im Bauportal erzeugt");
-        if (link) text.onclick = kopieren(link, "Link für Partner:innen");
-        teile.push(el("div", { class: "runde-zeile" }, text, el("span", { class: "runde-bis" }, `bis ${tag(f.ablauf)}`), weg, ...(f.von ? [el("div", { class: "runde-zusatz" }, `von ${f.von}`)] : [])));
-      }
-      teile.push(el("div", { class: "side-hint" }, "Ohne Anmeldung, nur für diesen Plan, jederzeit zurückziehbar."));
-    }
     this.unten.replaceChildren(...teile);
   }
 }

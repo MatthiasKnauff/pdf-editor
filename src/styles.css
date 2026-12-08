@@ -381,12 +381,6 @@ kbd { background: #f3f3f3; border: 1px solid #d0d0d0; border-bottom-width: 2px; 
 .runde-k.schon .runde-name::after { content: " · dabei/eingeladen"; font-size: 11px; }
 .runde-link { font: 11px ui-monospace, Consolas, monospace; color: #3b4652; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .runde-knoepfe + .runde-link { margin: -2px 0 6px 2px; }
-button.runde-link.kopier { flex: 1; text-align: left; background: #f4f6f9; border: 1px solid #e3e7ec; border-radius: 4px; padding: 2px 6px; cursor: copy; }
-.runde-link.still { flex: 1; color: #8a93a0; font-family: inherit; }
-.runde-bis { font-size: 11px; color: #55606e; }
-.runde-dauer { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: #6b7480; }
-.runde-chip { font: inherit; border: 1px solid #c5ccd6; background: #fff; border-radius: 8px; padding: 1px 7px; cursor: pointer; }
-.runde-chip.sel { background: #e7f0ff; border-color: #2b6fd6; color: #1c4f9c; }
 
 /* Druckfenster: Zeilen, die nur zum Drucker bzw. nur zur PDF-Datei gehören */
 .print-dlg [hidden] { display: none !important; }

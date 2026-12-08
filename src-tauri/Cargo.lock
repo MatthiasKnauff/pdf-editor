@@ -2876,7 +2876,7 @@ dependencies = [
 
 [[package]]
 name = "pdf-editor"
-version = "0.3.19"
+version = "0.3.20"
 dependencies = [
  "pdf-kern",
  "serde_json",
@@ -2893,7 +2893,7 @@ dependencies = [
 
 [[package]]
 name = "pdf-kern"
-version = "0.3.19"
+version = "0.3.20"
 dependencies = [
  "getrandom 0.3.4",
  "lopdf",
