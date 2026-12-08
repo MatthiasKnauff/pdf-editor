@@ -60,9 +60,33 @@ const officeVorn = (an: boolean) => {
 };
 const office = new OfficeReiter(center, () => {
   for (const d of docs) d.host.classList.toggle("hidden", !!office.aktiv || d !== cur);
+  if (office.aktiv) huelleModus("neben" === huelle.modus ? "neben" : "aus");
   officeVorn(!!office.aktiv);
   renderTabs();
 });
+
+/** Stellschraube für eine Hülle um den Editor (Windows-App des Bauportals, 08.12.2026): Reiter vor den PDFs (z. B. „Bauportal“)
+ *  und eine Fläche, auf die die Hülle ihr Fenster legt – statt der PDF-Ansicht („vorn“) oder links daneben („neben“).
+ *  Der eigenständige Editor setzt nichts davon. */
+export const huelle = {
+  /** Reiter ganz links in der Reiterleiste, bei jedem Zeichnen neu geholt */
+  reiter: [] as (() => HTMLElement)[],
+  modus: "aus" as "aus" | "vorn" | "neben",
+  flaeche: el("div", { class: "huelle-flaeche hidden" }),
+  /** nach jedem Wechsel des Modus (die Hülle legt ihr Fenster neu) */
+  wechsel: [] as ((modus: "aus" | "vorn" | "neben") => void)[],
+};
+export function huelleModus(m: "aus" | "vorn" | "neben") {
+  if (m === huelle.modus) return;
+  huelle.modus = m;
+  huelle.flaeche.classList.toggle("hidden", m === "aus");
+  app.classList.toggle("huelle-vorn", m === "vorn");
+  app.classList.toggle("huelle-neben", m === "neben");
+  if (m === "vorn") office.verbergen();
+  for (const f of huelle.wechsel) f(m);
+  renderTabs();
+}
+export { openPortal, openPaths };
 document.body.append(app);
 const runde = new RundePanel();
 const sidebar = new Sidebar({
@@ -207,6 +231,7 @@ function activate(doc: Doc) {
   cur = doc;
   office.verbergen();
   officeVorn(false);
+  if (huelle.modus === "vorn") huelleModus("aus");
   ({ session, viewer, tools, search, thumbs } = doc);
   for (const d of docs) {
     d.host.classList.toggle("hidden", d !== doc);
@@ -220,12 +245,12 @@ function activate(doc: Doc) {
 }
 
 function renderTabs() {
-  tabbar.replaceChildren();
+  tabbar.replaceChildren(...huelle.reiter.map((f) => f()));
   for (const d of docs) {
     if (!d.session.isOpen && docs.length === 1) continue;
     const name = d.session.isOpen ? d.session.name : "Neu";
     const close = el("button", { class: "doc-tab-close", title: "Schließen (Strg+W)" }, icon("close", 14));
-    const t = el("div", { class: "doc-tab" + (d === cur && !office.aktiv ? " active" : ""), role: "tab", title: d.portal ? d.portal.status.text : d.session.path ?? name }, el("span", { class: "dirty" }, d.session.dirty ? "•" : ""), d.portal ? icon("portal", 14) : "", el("span", { class: "doc-tab-name" }, name), close);
+    const t = el("div", { class: "doc-tab" + (d === cur && !office.aktiv && huelle.modus !== "vorn" ? " active" : ""), role: "tab", title: d.portal ? d.portal.status.text : d.session.path ?? name }, el("span", { class: "dirty" }, d.session.dirty ? "•" : ""), d.portal ? icon("portal", 14) : "", el("span", { class: "doc-tab-name" }, name), close);
     if (d.portal && !d.portal.status.ok) t.classList.add("offline");
     t.addEventListener("click", () => activate(d));
     // Seiten auf ein Register ziehen: kurz darüber halten wechselt hin (Ablegen an einer Stelle der Seitenleiste), Loslassen hängt hinten an
@@ -542,7 +567,7 @@ const ribbon = new Ribbon(tabs, () => showBackstage());
 ribbon.show("comment");   // beim Öffnen vorn: Bearbeiten
 
 app.append(ribbon.el, tabbar, main, status);
-main.append(side, center);
+main.append(huelle.flaeche, side, center);
 center.append(welcome);
 
 // ---------- Statusleiste ----------

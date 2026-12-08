@@ -11,7 +11,7 @@ fn engine() -> EngineHandle {
 }
 
 fn fixture(name: &str) -> Vec<u8> {
-    std::fs::read(format!("{}/../tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    std::fs::read(format!("{}/../../tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
 }
 
 fn px(buf: &[u8], w: i32, x: i32, y: i32) -> [u8; 4] {

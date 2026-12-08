@@ -5,41 +5,30 @@ description = "PDF-Viewer und -Editor für Windows"
 authors = ["Matthias Knauff"]
 edition = "2021"
 
-[lib]
-name = "pdf_editor_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Die PDF-Technik liegt im Baustein „kern“ (ohne Programmdaten) – so baut auch die Windows-App des Bauportals darauf
+[workspace]
+members = [".", "kern"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+pdf-kern = { path = "kern" }
 tauri = { version = "2", features = [] }
+serde_json = "1"   # braucht generate_context!
+tauri-plugin-deep-link = "2"
+# die Plugins des Bausteins auch hier: Tauri liest ihre Rechte (capabilities) aus den direkten Abhängigkeiten des Programms
 tauri-plugin-dialog = "2"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-percent-encoding = "2"
-pdfium-render = "0.9.6"
-tokio = { version = "1", features = ["sync"] }
-tauri-plugin-single-instance = "2"
-lopdf = { version = "0.47", default-features = false }
-getrandom = "0.3"
 tauri-plugin-opener = "2"
 tauri-plugin-process = "2"
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "tls12", "std"] }
-tauri-plugin-deep-link = "2"
+tauri-plugin-single-instance = "2"
 tauri-plugin-window-state = "2"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-updater = "2"
 
 [profile.release]
 codegen-units = 1
 lto = true
 opt-level = "s"
 strip = true
-
-# Drucken unter Windows: PDFium zeichnet direkt auf den Drucker
-[target.'cfg(windows)'.dependencies]
-pdfium-render = { version = "0.9.6", features = ["pdfium_use_win32"] }
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Printing", "Win32_Storage_Xps"] }
-
-[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-tauri-plugin-updater = "2"

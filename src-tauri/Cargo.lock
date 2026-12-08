@@ -2878,6 +2878,23 @@ dependencies = [
 name = "pdf-editor"
 version = "0.3.18"
 dependencies = [
+ "pdf-kern",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-deep-link",
+ "tauri-plugin-dialog",
+ "tauri-plugin-opener",
+ "tauri-plugin-process",
+ "tauri-plugin-single-instance",
+ "tauri-plugin-updater",
+ "tauri-plugin-window-state",
+]
+
+[[package]]
+name = "pdf-kern"
+version = "0.3.18"
+dependencies = [
  "getrandom 0.3.4",
  "lopdf",
  "pdfium-render",
@@ -2887,8 +2904,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tauri",
- "tauri-build",
- "tauri-plugin-deep-link",
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
  "tauri-plugin-process",

@@ -293,34 +293,27 @@ async fn pdf_text(engine: tauri::State<'_, EngineHandle>, doc: u32, page: i32) -
     engine.run(move |e| e.text(doc, page)).await
 }
 
-/// Das Programmfenster aus tauri.conf.json – hier gebaut, weil nur so ein Download-Handler dazukommt: Bauportal Office lädt
-/// „Herunterladen“ über einen versteckten Rahmen, das braucht im Programmfenster einen Handler (07.12.2026). Die Datei kommt in den
-/// Download-Ordner (nie überschrieben: „ (2)“), danach meldet die Oberfläche sie – ein PDF öffnet sie gleich als Register.
-fn hauptfenster(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    let cfg = app.config().app.windows.iter().find(|w| w.label == "main").cloned().ok_or("Fensterangaben fehlen")?;
-    let h = app.handle().clone();
-    tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)?
-        .on_download(move |_w, ev| {
-            match ev {
-                tauri::webview::DownloadEvent::Requested { destination, .. } => {
-                    if let Ok(ordner) = h.path().download_dir() {
-                        let name = destination.file_name().map(|n| n.to_owned()).unwrap_or_else(|| "Download".into());
-                        *destination = frei(ordner.join(name));
-                    }
+/// Download-Handler für ein Webview: Datei in den Download-Ordner, danach Ereignis „heruntergeladen“ (Pfad, geklappt)
+pub fn herunterladen<R: tauri::Runtime>(h: tauri::AppHandle<R>) -> impl Fn(tauri::Webview<R>, tauri::webview::DownloadEvent<'_>) -> bool + Send + Sync + 'static {
+    move |_w, ev| {
+        match ev {
+            tauri::webview::DownloadEvent::Requested { destination, .. } => {
+                if let Ok(ordner) = h.path().download_dir() {
+                    let name = destination.file_name().map(|n| n.to_owned()).unwrap_or_else(|| "Download".into());
+                    *destination = frei(ordner.join(name));
                 }
-                tauri::webview::DownloadEvent::Finished { path, success, .. } => {
-                    let _ = h.emit("heruntergeladen", (path.map(|p| p.to_string_lossy().to_string()), success));
-                }
-                _ => {}
             }
-            true
-        })
-        .build()?;
-    Ok(())
+            tauri::webview::DownloadEvent::Finished { path, success, .. } => {
+                let _ = h.emit("heruntergeladen", (path.map(|p| p.to_string_lossy().to_string()), success));
+            }
+            _ => {}
+        }
+        true
+    }
 }
 
 /// Freier Dateiname: „Name.pdf“, sonst „Name (2).pdf“, „Name (3).pdf“ …
-fn frei(p: std::path::PathBuf) -> std::path::PathBuf {
+pub fn frei(p: std::path::PathBuf) -> std::path::PathBuf {
     if !p.exists() {
         return p;
     }
@@ -329,8 +322,9 @@ fn frei(p: std::path::PathBuf) -> std::path::PathBuf {
     (2..).map(|i| p.with_file_name(format!("{stamm} ({i}){endung}"))).find(|q| !q.exists()).expect("unendlich viele Namen")
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
+/// Plugins und Befehle des Editors – der eigenständige PDF-Editor und die Windows-App des Bauportals bauen beide darauf
+/// (dieselbe PDF-Technik, ein Code). Deep-Link (pdfeditor://) und das Programmfenster setzt jedes Programm selbst.
+pub fn builder() -> tauri::Builder<tauri::Wry> {
     tauri::Builder::default()
         // Nur ein Programmfenster: weitere PDFs öffnen sich als neues Register
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
@@ -338,31 +332,10 @@ pub fn run() {
             let _ = app.emit("open-files", files);
         }))
         .plugin(tauri_plugin_window_state::Builder::new().build()) // Fenstergröße und -lage merken
-        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .setup(|app| {
-            if let Ok(dir) = app.path().app_log_dir() {
-                log::init(dir);
-            }
-            let mut dirs = Vec::new();
-            if let Ok(d) = std::env::var("PDFIUM_DIR") {
-                dirs.push(d.into());
-            }
-            if let Ok(d) = app.path().resource_dir() {
-                dirs.push(d.join("pdfium"));
-                dirs.push(d);
-            }
-            if let Some(d) = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.to_path_buf())) {
-                dirs.push(d);
-            }
-            let engine = EngineHandle::start(dirs).map_err(|e| format!("PDF-Engine (PDFium) fehlt: {e}"))?;
-            app.manage(engine);
-            hauptfenster(app)?;
-            Ok(())
-        })
         .invoke_handler(tauri::generate_handler![
             read_file,
             write_file,
@@ -388,9 +361,29 @@ pub fn run() {
             print_properties,
             print_run
         ])
-        .run(tauri::generate_context!())
-        .expect("Fehler beim Starten des PDF-Editors");
 }
+
+/// Beim Start: Fehlerprotokoll und PDF-Engine (PDFium)
+pub fn einrichten(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    if let Ok(dir) = app.path().app_log_dir() {
+        log::init(dir);
+    }
+    let mut dirs = Vec::new();
+    if let Ok(d) = std::env::var("PDFIUM_DIR") {
+        dirs.push(d.into());
+    }
+    if let Ok(d) = app.path().resource_dir() {
+        dirs.push(d.join("pdfium"));
+        dirs.push(d);
+    }
+    if let Some(d) = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.to_path_buf())) {
+        dirs.push(d);
+    }
+    let engine = EngineHandle::start(dirs).map_err(|e| format!("PDF-Engine (PDFium) fehlt: {e}"))?;
+    app.manage(engine);
+    Ok(())
+}
+
 
 #[cfg(test)]
 mod tests;

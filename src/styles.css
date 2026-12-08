@@ -426,3 +426,8 @@ button.runde-link.kopier { flex: 1; text-align: left; background: #f4f6f9; borde
 .on-feld { display: flex; flex-direction: column; gap: 3px; margin-top: 8px; }
 .on-feld input { padding: 5px 8px; border: 1px solid #c8c8c8; border-radius: var(--radius); }
 .on-ort { color: #777; font-size: 12px; }
+
+/* Hülle (Windows-App des Bauportals): ihre Fläche statt der PDF-Ansicht oder links daneben */
+.huelle-flaeche { flex: 1; min-width: 0; background: #fff; }
+.app.huelle-neben .huelle-flaeche { flex: 0 0 50%; border-right: 1px solid var(--border, #d0d0d0); }
+.app.huelle-vorn .ribbon, .app.huelle-vorn .main > .side, .app.huelle-vorn .main > .center, .app.huelle-vorn .status { display: none; }

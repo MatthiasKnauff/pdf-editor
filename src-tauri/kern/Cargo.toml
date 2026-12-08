@@ -1,0 +1,34 @@
+[package]
+name = "pdf-kern"
+version = "0.3.18"
+description = "PDF-Technik des Bauportal PDF-Editors (PDFium, Drucken, Bauportal-Anbindung) – benutzt vom eigenständigen Editor und von der Windows-App des Bauportals"
+authors = ["Matthias Knauff"]
+edition = "2021"
+
+[lib]
+name = "pdf_kern"
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+percent-encoding = "2"
+pdfium-render = "0.9.6"
+tokio = { version = "1", features = ["sync"] }
+tauri-plugin-single-instance = "2"
+lopdf = { version = "0.47", default-features = false }
+getrandom = "0.3"
+tauri-plugin-opener = "2"
+tauri-plugin-process = "2"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "tls12", "std"] }
+tauri-plugin-window-state = "2"
+
+# Drucken unter Windows: PDFium zeichnet direkt auf den Drucker
+[target.'cfg(windows)'.dependencies]
+pdfium-render = { version = "0.9.6", features = ["pdfium_use_win32"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Printing", "Win32_Storage_Xps"] }
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-updater = "2"
