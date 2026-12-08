@@ -4,7 +4,8 @@ import { cpSync, mkdirSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+// Ordner des Programms, das gebaut wird (der Editor selbst oder die Windows-App des Bauportals, die ihn einbindet)
+const root = process.cwd();
 const nm = join(root, "node_modules");
 const out = join(root, "public", "tesseract");
 mkdirSync(join(out, "lang"), { recursive: true });
