@@ -4,7 +4,7 @@
 // beiden Seiten). Der Schlüssel gilt 30 Tage ab der letzten Nutzung und lässt sich unter „Mein Konto“ im Bauportal trennen.
 
 import { invoke } from "@tauri-apps/api/core";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { huelleHaken } from "../core/huelle";
 import { onSettings, saveSettings, settings } from "../core/settings";
 import { PortalError, json, loadPlan } from "./bauportal";
 import { istOffice } from "./officeTab";
@@ -236,12 +236,12 @@ export class PortalPanel {
     try {
       const who = await invoke<string>("user_name").catch(() => "");
       const v = await json<{ code: string; pruefzahl: string; adresse: string }>("POST", `${base()}/pdfeditor/verbinden`, { name: who ? `Bauportal PDF-Editor (${who})` : "Bauportal PDF-Editor" });
-      await openUrl(v.adresse);
+      await huelleHaken.adresseOeffnen(v.adresse);
       const zahl = v.pruefzahl.replace(/(\d{3})(\d{3})/, "$1 $2");
       const cancel = el("button", { class: "btn small" }, "Abbrechen");
       cancel.onclick = () => this.render();
       this.el.replaceChildren(
-        el("p", {}, "Im Browser hat sich das Bauportal geöffnet. Bitte dort anmelden und „Verbinden“ klicken."),
+        el("p", {}, "Das Bauportal hat sich geöffnet. Bitte dort anmelden und „Verbinden“ klicken."),
         el("p", {}, "Dort muss dieselbe Prüfzahl stehen:"),
         el("div", { class: "pruefzahl" }, zahl),
         cancel,

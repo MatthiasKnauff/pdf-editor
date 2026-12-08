@@ -36,6 +36,7 @@ import { runOcr, ocrBereich, wortBerichtigen, textKopieren, textSpeichern, hatOc
 import { stufe as ocrStufe } from "./features/woerter";
 import { comparePlans } from "./features/compare";
 import { printDocument } from "./features/print";
+import { zweitfenster } from "./core/huelle";
 
 const appWindow = getCurrentWindow();
 const RECENT_KEY = "pdfeditor.recent";
@@ -86,7 +87,8 @@ export function huelleModus(m: "aus" | "vorn" | "neben") {
   for (const f of huelle.wechsel) f(m);
   renderTabs();
 }
-export { openPortal, openPaths };
+export { openPortal, openPaths, renderTabs };
+export { huelleHaken } from "./core/huelle";
 document.body.append(app);
 const runde = new RundePanel();
 const sidebar = new Sidebar({
@@ -1631,6 +1633,7 @@ void appWindow.onCloseRequested(async (e) => {
 
 // Doppelklick auf PDF in Windows, während das Programm läuft: neues Register
 void listen<string[]>("open-files", (e) => {
+  if (zweitfenster) return;   // weitere Fenster der Hülle: das Hauptfenster öffnet
   void appWindow.unminimize().catch(() => undefined);
   void appWindow.setFocus().catch(() => undefined);
   void openPaths(e.payload);
@@ -1638,6 +1641,7 @@ void listen<string[]>("open-files", (e) => {
 
 // Heruntergeladen (Bauportal Office „Herunterladen als …“): ein PDF gleich als Register, sonst Meldung mit dem Ort
 void listen<[string | null, boolean]>("heruntergeladen", (e) => {
+  if (zweitfenster) return;
   const [pfad, ok] = e.payload;
   if (!ok || !pfad) return toast("Herunterladen hat nicht geklappt.", "error", 5000);
   if (/\.pdf$/i.test(pfad)) void openPaths([pfad]);
@@ -1663,6 +1667,12 @@ activate(cur);
 renderWelcome();
 void invoke<string>("user_name").then(initName).catch(() => undefined);
 void (async () => {
+  if (zweitfenster) {   // weiteres Fenster der Hülle: nur das eine PDF
+    if (zweitfenster.link) await openPortal(zweitfenster.link);
+    if (zweitfenster.pfad) await openPaths([zweitfenster.pfad]);
+    setInterval(() => docs.forEach((d) => void backup(d)), 60_000);
+    return;
+  }
   const found = await findBackups();
   if (found.length) {
     if (await askRestore(found)) {
