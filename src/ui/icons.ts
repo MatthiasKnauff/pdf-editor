@@ -20,6 +20,8 @@ import highlight from "tabler-svg/highlight.svg?raw";
 import ink from "tabler-svg/pencil.svg?raw";
 import line from "tabler-svg/line.svg?raw";
 import arrow from "tabler-svg/arrow-up-right.svg?raw";
+import daneben from "tabler-svg/layout-columns.svg?raw";
+import haus from "tabler-svg/home.svg?raw";
 import rect from "tabler-svg/square.svg?raw";
 import ellipse from "tabler-svg/circle.svg?raw";
 import stamp from "tabler-svg/rubber-stamp.svg?raw";
@@ -74,7 +76,7 @@ import cloud from "tabler-svg/cloud.svg?raw";
 import marker from "tabler-svg/brush.svg?raw";
 import link from "tabler-svg/plug-connected.svg?raw";
 
-const ICONS = { users, cloud, portal: cloud, marker, link, cross: close, edit, arrowLeft, info, folderOpen, settings, help, about, lock, refresh, fileText, copy, clipboard, bookmark, messages, layers, paperclip, underline, strike, eye, eyeOff, chevronRight, open, save, saveAs, print, undo, redo, select, hand, zoomIn, zoomOut, fitWidth, fitPage, search, textEdit, text, note, highlight, ink, line, arrow, rect, ellipse, stamp, signature, image, scale, measure, area, compare, rotateLeft, rotateRight, trash, blank, insert, extract, split, ocr, forms, reset, close, up, down, check, upload, download, calibrate, files };
+const ICONS = { daneben, haus, users, cloud, portal: cloud, marker, link, cross: close, edit, arrowLeft, info, folderOpen, settings, help, about, lock, refresh, fileText, copy, clipboard, bookmark, messages, layers, paperclip, underline, strike, eye, eyeOff, chevronRight, open, save, saveAs, print, undo, redo, select, hand, zoomIn, zoomOut, fitWidth, fitPage, search, textEdit, text, note, highlight, ink, line, arrow, rect, ellipse, stamp, signature, image, scale, measure, area, compare, rotateLeft, rotateRight, trash, blank, insert, extract, split, ocr, forms, reset, close, up, down, check, upload, download, calibrate, files };
 export type IconName = keyof typeof ICONS;
 
 // Farben je Funktionsgruppe (wie Office): Datei blau, Bearbeiten bunt, Plan petrol, Löschen rot …
