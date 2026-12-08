@@ -3,7 +3,8 @@
 import { el } from "./dialog";
 import { icon, type IconName } from "./icons";
 
-export type MenuItem = { label: string; icon?: IconName; run: () => void; disabled?: boolean; danger?: boolean; hint?: string } | "-";
+/** weg: kleines ✕ am Ende der Zeile (z. B. einen gemerkten Eintrag vergessen) – schließt das Menü nicht */
+export type MenuItem = { label: string; icon?: IconName; run: () => void; disabled?: boolean; danger?: boolean; hint?: string; weg?: () => void } | "-";
 
 export function showMenu(items: MenuItem[], x: number, y: number) {
   document.querySelector(".ctx")?.remove();
@@ -19,6 +20,16 @@ export function showMenu(items: MenuItem[], x: number, y: number) {
       close();
       it.run();
     };
+    if (it.weg) {
+      const weg = it.weg;
+      const x = el("span", { class: "ctx-weg", role: "button", title: "Entfernen" }, "✕");
+      x.onclick = (e) => {
+        e.stopPropagation();
+        weg();
+        b.remove();
+      };
+      b.append(x);
+    }
     menu.append(b);
   }
   menu.style.left = `${x}px`;

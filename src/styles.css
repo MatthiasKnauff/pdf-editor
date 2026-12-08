@@ -259,6 +259,8 @@ kbd { background: #f3f3f3; border: 1px solid #d0d0d0; border-bottom-width: 2px; 
 .bs-card > .btn { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; }
 .ctx button { display: flex; align-items: center; gap: 10px; }
 .ctx button:disabled { opacity: .4; cursor: default; }
+.ctx-weg { margin-left: auto; padding: 0 5px; border-radius: 4px; color: #888; font-size: 11px; line-height: 18px; }
+.ctx-weg:hover { background: #f3d6d6; color: #b00; }
 .ctx button.danger { color: var(--danger); }
 .ctx button kbd { margin-left: auto; }
 .ctx-noicon { width: 16px; }
