@@ -431,5 +431,9 @@ button.runde-link.kopier { flex: 1; text-align: left; background: #f4f6f9; borde
 
 /* Hülle (Windows-App des Bauportals): ihre Fläche statt der PDF-Ansicht oder links daneben */
 .huelle-flaeche { flex: 1; min-width: 0; background: #fff; }
-.app.huelle-neben .huelle-flaeche { flex: 0 0 50%; border-right: 1px solid var(--border, #d0d0d0); }
+.app.huelle-neben .huelle-flaeche { flex: 0 0 var(--huelle-b, 50%); }
+.huelle-griff { display: none; flex: 0 0 5px; cursor: col-resize; background: var(--border, #d0d0d0); }
+.app.huelle-neben .huelle-griff { display: block; }
+.huelle-griff:hover { background: var(--accent, #2a6fdb); }
+.zieh-decke { position: fixed; inset: 0; z-index: 9999; cursor: col-resize; }
 .app.huelle-vorn .ribbon, .app.huelle-vorn .main > .side, .app.huelle-vorn .main > .center, .app.huelle-vorn .status { display: none; }

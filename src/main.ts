@@ -77,6 +77,29 @@ export const huelle = {
   /** nach jedem Wechsel des Modus (die Hülle legt ihr Fenster neu) */
   wechsel: [] as ((modus: "aus" | "vorn" | "neben") => void)[],
 };
+/** Breite der Hülle neben dem PDF ziehen (gemerkt als Anteil). Während des Ziehens liegt eine Decke über allem – so bleibt der Zeiger
+ *  beim Programmfenster, und die Hülle legt ihre eigene Ansicht beiseite (sie sieht ein weiteres Element in <body>). */
+const HUELLE_B = "pdfeditor.huelleBreite";
+function huelleGriff(): HTMLElement {
+  const setzen = (anteil: number) => app.style.setProperty("--huelle-b", `${Math.round(Math.min(0.85, Math.max(0.15, anteil)) * 1000) / 10}%`);
+  const gemerkt = Number(localStorage.getItem(HUELLE_B));
+  if (gemerkt > 0) setzen(gemerkt);
+  const griff = el("div", { class: "huelle-griff", title: "Breite ziehen" });
+  griff.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    const decke = el("div", { class: "zieh-decke" });
+    document.body.append(decke);
+    const links = main.getBoundingClientRect().left, breite = main.getBoundingClientRect().width;
+    let anteil = huelle.flaeche.getBoundingClientRect().width / breite;
+    decke.addEventListener("pointermove", (m) => setzen((anteil = (m.clientX - links) / breite)));
+    decke.addEventListener("pointerup", () => {
+      decke.remove();
+      localStorage.setItem(HUELLE_B, String(Math.min(0.85, Math.max(0.15, anteil))));
+    });
+  });
+  return griff;
+}
+
 export function huelleModus(m: "aus" | "vorn" | "neben") {
   if (m === huelle.modus) return;
   huelle.modus = m;
@@ -570,7 +593,7 @@ const ribbon = new Ribbon(tabs, () => showBackstage());
 ribbon.show("comment");   // beim Öffnen vorn: Bearbeiten
 
 app.append(ribbon.el, tabbar, main, status);
-main.append(huelle.flaeche, side, center);
+main.append(huelle.flaeche, huelleGriff(), side, center);
 center.append(welcome);
 
 // ---------- Statusleiste ----------
