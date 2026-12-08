@@ -325,6 +325,40 @@ pub fn frei(p: std::path::PathBuf) -> std::path::PathBuf {
 /// Plugins und Befehle des Editors – der eigenständige PDF-Editor und die Windows-App des Bauportals bauen beide darauf
 /// (dieselbe PDF-Technik, ein Code). Deep-Link (pdfeditor://) und das Programmfenster setzt jedes Programm selbst.
 pub fn builder() -> tauri::Builder<tauri::Wry> {
+    builder_mit(&[], |_| false)
+}
+
+/// Wie `builder()`, dazu eigene Befehle eines Programms (die Windows-App des Bauportals): Befehle mit einem Namen aus `namen` gehen an
+/// `eigene` (z. B. `tauri::generate_handler![…]`), alle anderen an den Editor – Tauri kennt nur einen Befehls-Verteiler je Programm.
+pub fn builder_mit<F>(namen: &'static [&'static str], eigene: F) -> tauri::Builder<tauri::Wry>
+where
+    F: Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static,
+{
+    let editor: Box<dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync> = Box::new(tauri::generate_handler![
+        read_file,
+        write_file,
+        startup_files,
+        user_name,
+        log_write,
+        recovery_dir,
+        recovery_list,
+        recovery_remove,
+        portal_bytes,
+        portal_json,
+        log_path,
+        pdf_open,
+        pdf_close,
+        pdf_render,
+        pdf_text,
+        pdf_edit_text,
+        pdf_save,
+        pdf_protect,
+        pdf_unprotect,
+        print_printers,
+        print_info,
+        print_properties,
+        print_run
+    ]);
     tauri::Builder::default()
         // Nur ein Programmfenster: weitere PDFs öffnen sich als neues Register
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
@@ -336,31 +370,7 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .invoke_handler(tauri::generate_handler![
-            read_file,
-            write_file,
-            startup_files,
-            user_name,
-            log_write,
-            recovery_dir,
-            recovery_list,
-            recovery_remove,
-            portal_bytes,
-            portal_json,
-            log_path,
-            pdf_open,
-            pdf_close,
-            pdf_render,
-            pdf_text,
-            pdf_edit_text,
-            pdf_save,
-            pdf_protect,
-            pdf_unprotect,
-            print_printers,
-            print_info,
-            print_properties,
-            print_run
-        ])
+        .invoke_handler(move |aufruf| if namen.contains(&aufruf.message.command()) { eigene(aufruf) } else { editor(aufruf) })
 }
 
 /// Beim Start: Fehlerprotokoll und PDF-Engine (PDFium)
